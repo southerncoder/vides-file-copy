@@ -3,6 +3,7 @@ use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
+use sha2::{Digest, Sha256};
 use videcopy_domain::policy::VerifyPolicy;
 
 const BLOCK_SIZE: usize = 256 * 1024;
@@ -49,10 +50,9 @@ pub fn verify_files(items: &[VerifyItem], policy: &VerifyPolicy) -> Result<Verif
             }
         }
         VerifyPolicy::Sha256 => {
-            // Size-only comparison (SHA-256 is an enhancement; not in scope for V1).
             for item in items {
                 result.files_verified += 1;
-                match verify_size(item) {
+                match verify_sha256(item) {
                     Ok(None) => result.files_passed += 1,
                     Ok(Some(detail)) => push_mismatch(&mut result, item, detail),
                     Err(e) => push_mismatch(&mut result, item, format!("io error: {e}")),
@@ -84,7 +84,7 @@ fn verify_blake3(item: &VerifyItem) -> Result<Option<String>> {
 }
 
 fn hash_file_blake3(path: &Path) -> Result<String> {
-    let file = File::open(path)?;
+    let file = open_for_verify(path)?;
     let mut reader = BufReader::with_capacity(BLOCK_SIZE, file);
     let mut hasher = blake3::Hasher::new();
     let mut buf = vec![0u8; BLOCK_SIZE];
@@ -98,12 +98,63 @@ fn hash_file_blake3(path: &Path) -> Result<String> {
     Ok(hasher.finalize().to_hex().to_string())
 }
 
-fn verify_size(item: &VerifyItem) -> Result<Option<String>> {
-    let src_len = std::fs::metadata(&item.source)?.len();
-    let dst_len = std::fs::metadata(&item.destination)?.len();
-    if src_len == dst_len {
-        Ok(None)
-    } else {
-        Ok(Some(format!("size: source={src_len} dest={dst_len}")))
+fn verify_sha256(item: &VerifyItem) -> Result<Option<String>> {
+    let src_hash = hash_file_sha256(&item.source)?;
+    let dst_hash = hash_file_sha256(&item.destination)?;
+    Ok((src_hash != dst_hash).then(|| format!("sha256: src={src_hash} dst={dst_hash}")))
+}
+
+fn hash_file_sha256(path: &Path) -> Result<String> {
+    let mut file = open_for_verify(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; BLOCK_SIZE];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Open a file for verification, asking the OS to read it from disk rather
+/// than from the pages just written. Windows keeps buffered reads: unbuffered
+/// ones need sector-aligned buffers.
+fn open_for_verify(path: &Path) -> std::io::Result<File> {
+    let file = File::open(path)?;
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        // SAFETY: the descriptor is open for the duration of the call.
+        unsafe { libc::posix_fadvise(file.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::fd::AsRawFd;
+        // SAFETY: the descriptor is open for the duration of the call.
+        unsafe { libc::fcntl(file.as_raw_fd(), libc::F_NOCACHE, 1) };
+    }
+    Ok(file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sha256_detects_same_size_corruption() {
+        let tmp = tempfile::tempdir().unwrap();
+        let item = VerifyItem {
+            source: tmp.path().join("a"),
+            destination: tmp.path().join("b"),
+        };
+        std::fs::write(&item.source, "aaaa").unwrap();
+        std::fs::write(&item.destination, "aaab").unwrap();
+
+        let result = verify_files(&[item], &VerifyPolicy::Sha256).unwrap();
+
+        assert_eq!(result.files_failed, 1);
+        assert!(result.mismatches[0].detail.starts_with("sha256:"));
     }
 }

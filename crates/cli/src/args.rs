@@ -37,6 +37,7 @@ pub struct Cli {
     pub consolidate: bool,
 
     /// /V — verify all copied files against source after copy.
+    /// Windows may answer from its file cache rather than re-reading the disk.
     #[arg(long = "verify")]
     pub verify: bool,
 
