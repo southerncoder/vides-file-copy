@@ -22,26 +22,11 @@ use videcopy_engine::engine::CopyEngine;
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
-/// Returns the path to RichCopy64.exe from `RICHCOPY_ORACLE` env-var,
-/// or the well-known path used during development.
-/// Returns `None` when neither is set/found.
+/// Path to RichCopy64.exe, only when `RICHCOPY_ORACLE` names it. Opt-in,
+/// because it starts the original GUI program on the desktop.
 fn oracle_exe() -> Option<std::path::PathBuf> {
-    // Allow CI override.
-    if let Ok(path) = std::env::var("RICHCOPY_ORACLE") {
-        let p = std::path::PathBuf::from(&path);
-        if p.exists() {
-            return Some(p);
-        }
-    }
-    // Fall back to the well-known dev path.
-    let dev_path = std::path::PathBuf::from(
-        r"D:\Code\PersonalDev\RichCopy\src\HoffmanUtilitySpotlight\analysis\msi-extracted\RichCopy64.exe",
-    );
-    if dev_path.exists() {
-        Some(dev_path)
-    } else {
-        None
-    }
+    let path = std::path::PathBuf::from(std::env::var_os("RICHCOPY_ORACLE")?);
+    path.exists().then_some(path)
 }
 
 /// Recursively collect all files under `root`, returning a map of
