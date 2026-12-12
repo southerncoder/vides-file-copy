@@ -416,7 +416,7 @@ impl CopyEngine {
 
         // ── Stage 2: Copy workers ─────────────────────────────────────────────
         let copy_threads = config.concurrency.directory_copy_threads.max(1) as usize;
-        let copy_options = build_copy_options(&config);
+        let copy_options = copy_options(&config);
         // A move deletes the source, so it always verifies first.
         let need_verify = !matches!(config.verify, VerifyPolicy::None)
             || config.copy_mode.verify_after_copy
@@ -740,7 +740,8 @@ fn map_to_destination(src: &Path, config: &JobConfig) -> PathBuf {
     }
 }
 
-fn build_copy_options(config: &JobConfig) -> CopyOptions {
+/// The per-file options a job copies with.
+pub fn copy_options(config: &JobConfig) -> CopyOptions {
     CopyOptions {
         copy_attributes: config.metadata.copy_attributes,
         copy_timestamps: config.metadata.copy_timestamps,

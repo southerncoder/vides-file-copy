@@ -20,7 +20,7 @@ pub mod progress;
 mod purge;
 pub mod work;
 
-pub use engine::{CopyEngine, EngineResult, substitute_hook_tokens};
+pub use engine::{CopyEngine, EngineResult, copy_options, substitute_hook_tokens};
 pub use progress::{ActiveItem, CompletedItem, CopyOutcome, JobProgress, WorkerProgress};
 pub use work::WorkItem;
 

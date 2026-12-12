@@ -829,12 +829,12 @@
 
     window.retryRow = function (seq) {
       var row = vsAllRows.find(function (r) { return r.seq === seq; });
-      if (row) retryItem(row.src_path, row.dst_path || '');
+      if (row) retryItem(row.seq, row.src_path);
     };
 
-    window.retryItem = async function (srcPath, dstPath) {
+    window.retryItem = async function (seq, srcPath) {
       try {
-        await invoke('retry_item', { srcPath, dstPath });
+        await invoke('retry_item', { seq });
         setStatus('Retry succeeded: ' + srcPath.split(/[\\/]/).pop());
       } catch (e) {
         setStatus('Retry failed: ' + e);

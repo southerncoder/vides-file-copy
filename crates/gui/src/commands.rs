@@ -11,6 +11,8 @@ use tauri::State;
 
 use videcopy_domain::config::JobConfig;
 use videcopy_domain::JobControl;
+use videcopy_engine::copy_options;
+use videcopy_fs_adapter::{FilesystemAdapter, LocalAdapter};
 use videcopy_engine::{CopyEngine, CopyOutcome, JobProgress};
 
 // ── Shared state ──────────────────────────────────────────────────────────────
@@ -25,6 +27,8 @@ pub struct JobHandle {
     pub control: Arc<JobControl>,
     /// The job's thread; the next job joins it before starting.
     pub thread: Option<thread::JoinHandle<()>>,
+    /// What the job was started with, for retries.
+    pub config: Arc<JobConfig>,
 }
 
 /// App-level state: at most one job running at a time.
@@ -140,6 +144,7 @@ pub(crate) fn start_job_inner(config_json: &str, state: &JobState) -> Result<(),
         error:       Arc::clone(&error),
         control:     Arc::clone(&control),
         thread:      Some(thread),
+        config,
     });
 
     Ok(())
@@ -314,27 +319,36 @@ pub(crate) fn get_recent_completions_inner(
         .collect()
 }
 
-/// Retry a single previously-failed file.
-///
-/// The frontend passes the full `src_path` and `dst_path` that were recorded
-/// when the file failed.  A best-effort copy is performed in the calling thread.
-/// Returns `Ok(())` on success or an error string on failure.
+/// Retry a file that failed in the current job, with the job's own options.
+/// The row is named by its sequence number, so the page cannot ask for an
+/// arbitrary copy.
 #[tauri::command]
-pub fn retry_item(src_path: String, dst_path: String) -> Result<(), String> {
-    use std::path::Path;
+pub fn retry_item(seq: u64, state: State<'_, JobState>) -> Result<(), String> {
+    retry_item_inner(seq, &state)
+}
 
-    let src = Path::new(&src_path);
-    let dst = Path::new(&dst_path);
-
-    // Ensure destination parent directory exists.
-    if let Some(parent) = dst.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("retry_item: cannot create dst dir: {e}"))?;
-    }
-
-    std::fs::copy(src, dst)
+pub(crate) fn retry_item_inner(seq: u64, state: &JobState) -> Result<(), String> {
+    let (row, config) = {
+        let lock = state.0.lock().unwrap();
+        let job = lock.as_ref().ok_or("no job to retry from")?;
+        let row = job
+            .progress
+            .completed_since(seq.saturating_sub(1), 1)
+            .into_iter()
+            .find(|row| row.seq == seq);
+        (row, Arc::clone(&job.config))
+    };
+    let (Some(src), Some(dst)) = row
+        .filter(|row| row.outcome == CopyOutcome::Failed)
+        .map_or((None, None), |row| (row.src_path, row.dst_path))
+    else {
+        return Err("that row is not a failed file".into());
+    };
+    let adapter = LocalAdapter::new(Arc::clone(&config));
+    adapter
+        .copy_file(src.as_ref(), dst.as_ref(), &copy_options(&config))
         .map(|_| ())
-        .map_err(|e| format!("retry_item: {e}"))
+        .map_err(|e| e.to_string())
 }
 
 /// Update the system-tray tooltip text (called from the frontend on each progress poll).
@@ -386,9 +400,31 @@ pub fn pick_folder(app: tauri::AppHandle) -> Option<String> {
         .map(|p| p.to_string())
 }
 
+/// Profile names become file names; keep them inside the profile folder.
+fn validate_profile_name(name: &str) -> Result<(), String> {
+    let stem = name.split('.').next().unwrap_or_default().to_ascii_uppercase();
+    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.ends_with(|c: char| c.is_ascii_digit()));
+    let allowed = |c: char| c.is_alphanumeric() || " -_.".contains(c);
+    if name.is_empty()
+        || name.chars().count() > 64
+        || name.starts_with('.')
+        || !name.chars().all(allowed)
+        || reserved
+    {
+        return Err(format!(
+            "profile name {name:?}: use up to 64 letters, digits, spaces, '-', '_' or '.'"
+        ));
+    }
+    Ok(())
+}
+
 /// Persist the current form state as a named profile (JSON file).
 #[tauri::command]
 pub fn save_profile(name: String, config_json: String) -> Result<(), String> {
+    validate_profile_name(&name)?;
     use std::fs;
     let dir = profile_dir()?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -399,6 +435,7 @@ pub fn save_profile(name: String, config_json: String) -> Result<(), String> {
 /// Load a named profile and return its JSON content.
 #[tauri::command]
 pub fn load_profile(name: String) -> Result<String, String> {
+    validate_profile_name(&name)?;
     use std::fs;
     let path = profile_dir()?.join(format!("{name}.json"));
     fs::read_to_string(path).map_err(|e| e.to_string())
@@ -407,6 +444,7 @@ pub fn load_profile(name: String) -> Result<String, String> {
 /// Delete a named profile.
 #[tauri::command]
 pub fn delete_profile(name: String) -> Result<(), String> {
+    validate_profile_name(&name)?;
     let path = profile_dir()?.join(format!("{name}.json"));
     std::fs::remove_file(path).map_err(|e| e.to_string())
 }
@@ -518,6 +556,12 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(300));
                 marker.store(true, Ordering::SeqCst);
             })),
+            config: videcopy_domain::config::JobConfigBuilder::new()
+                .source("a")
+                .destination("b")
+                .build()
+                .unwrap()
+                .into_arc(),
         });
         let config = videcopy_domain::config::JobConfigBuilder::new()
             .source("no_such_source")
@@ -552,6 +596,52 @@ mod tests {
 
         assert!(require_hook_consent(&json, false).unwrap_err().contains("prep --now"));
         assert!(require_hook_consent(&json, true).is_ok());
+    }
+
+    #[test]
+    fn profile_names_cannot_leave_the_profile_folder() {
+        for name in [r"..\x", "a/b", r"C:\x", "CON", "nul.json", "", ".hidden", &"a".repeat(65)] {
+            assert!(validate_profile_name(name).is_err(), "{name:?} accepted");
+            assert!(save_profile(name.to_string(), "{}".into()).is_err());
+            assert!(load_profile(name.to_string()).is_err());
+            assert!(delete_profile(name.to_string()).is_err());
+        }
+        assert!(validate_profile_name("Nightly backup_v1.2").is_ok());
+    }
+
+    #[test]
+    fn retry_only_copies_a_file_that_failed_in_this_job() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, dst) = (tmp.path().join("a.txt"), tmp.path().join("out/a.txt"));
+        std::fs::write(&src, "a").unwrap();
+        let state = JobState::default();
+        assert!(retry_item_inner(1, &state).is_err());
+
+        let config = videcopy_domain::config::JobConfigBuilder::new()
+            .source(tmp.path())
+            .destination(tmp.path().join("out"))
+            .build()
+            .unwrap();
+        let progress = videcopy_engine::JobProgress::new();
+        progress.push_completed(
+            "a.txt".into(),
+            1,
+            videcopy_engine::CopyOutcome::Failed,
+            Some(src.to_string_lossy().into_owned()),
+            Some(dst.to_string_lossy().into_owned()),
+        );
+        *state.0.lock().unwrap() = Some(JobHandle {
+            progress,
+            finished: Arc::default(),
+            error: Arc::default(),
+            control: Arc::default(),
+            thread: None,
+            config: config.into_arc(),
+        });
+
+        assert!(retry_item_inner(2, &state).is_err(), "unknown row");
+        retry_item_inner(1, &state).unwrap();
+        assert_eq!(std::fs::read_to_string(dst).unwrap(), "a");
     }
 
     #[test]
