@@ -103,8 +103,9 @@ pub(crate) fn purge_orphans(
     let empty_source = expected.is_empty() && count > 0;
     let too_many = count > SMALL_PURGE
         && count * 100 > u64::from(policy.max_percent) * (count + kept);
-    // 100% is the explicit "yes, remove everything".
-    if policy.max_percent < 100 && (empty_source || too_many) {
+    // A limit of 100% never counts as "too many", but an empty source is
+    // refused whatever the limit: it usually means a drive is not mounted.
+    if empty_source || too_many {
         error!(
             candidates = count,
             kept,

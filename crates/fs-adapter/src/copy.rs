@@ -39,11 +39,20 @@ impl Drop for Temp {
     }
 }
 
+/// Windows refuses to replace or delete a read-only file, so clear the flag.
+#[cfg(windows)]
 #[allow(clippy::permissions_set_readonly_false)]
 fn set_readonly(path: &Path, readonly: bool) -> io::Result<()> {
     let mut perms = fs::metadata(path)?.permissions();
     perms.set_readonly(readonly);
     fs::set_permissions(path, perms)
+}
+
+/// Elsewhere a rename needs only the folder to be writable, and clearing the
+/// flag would make the file writable by everyone, through any other links.
+#[cfg(not(windows))]
+fn set_readonly(_path: &Path, _readonly: bool) -> io::Result<()> {
+    Ok(())
 }
 
 fn temp_path(dir: &Path) -> PathBuf {
@@ -75,7 +84,9 @@ pub fn copy_atomic(src: &Path, dst: &Path, options: &CopyOptions) -> Result<u64,
         return Err(FsError::io(dst.display(), same));
     }
 
-    let readonly = fs::metadata(dst).is_ok_and(|m| m.permissions().readonly());
+    // A link is replaced, not written through, so its target's flag is not ours.
+    let readonly = fs::symlink_metadata(dst)
+        .is_ok_and(|m| !m.file_type().is_symlink() && m.permissions().readonly());
     if readonly && !options.force_overwrite_readonly {
         let denied = io::Error::new(io::ErrorKind::PermissionDenied, "destination is read-only");
         return Err(FsError::io(dst.display(), denied));
@@ -91,15 +102,10 @@ pub fn copy_atomic(src: &Path, dst: &Path, options: &CopyOptions) -> Result<u64,
         return Err(FsError::SourceChanged { path: src.display().to_string() });
     }
 
-    #[cfg(unix)]
-    copy_unix_metadata(src, &temp.path).map_err(|e| FsError::io(dst.display(), e))?;
-
     // The native Windows copy already carries the source's times.
     #[cfg(not(windows))]
-    if options.copy_timestamps
-        && let Err(e) = copy_timestamps(src, &temp.path)
-    {
-        warn!(src = %src.display(), error = %e, "timestamp copy failed");
+    if options.copy_timestamps {
+        copy_timestamps(src, &temp.path).map_err(|e| FsError::io(dst.display(), e))?;
     }
     #[cfg(not(windows))]
     if let Some(seconds) = options.set_date {
@@ -107,12 +113,16 @@ pub fn copy_atomic(src: &Path, dst: &Path, options: &CopyOptions) -> Result<u64,
             .and_then(|f| f.set_modified(unix_time(seconds)))
             .map_err(|e| FsError::io(dst.display(), e))?;
     }
+    // After the times: a read-only mode would stop them being set.
+    #[cfg(unix)]
+    copy_unix_metadata(src, &temp.path).map_err(|e| FsError::io(dst.display(), e))?;
     #[cfg(windows)]
     if let Some(fields) = &options.security {
         crate::security::copy_security(src, &temp.path, fields)
             .map_err(|e| FsError::io(dst.display(), e))?;
     }
-    apply_attribute_mutation(&temp.path, &options.attribute_mutation);
+    apply_attribute_mutation(&temp.path, &options.attribute_mutation)
+        .map_err(|e| FsError::io(dst.display(), e))?;
 
     if readonly {
         set_readonly(dst, false).map_err(|e| FsError::io(dst.display(), e))?;
@@ -157,7 +167,18 @@ fn copy_unix_metadata(src: &Path, temp: &Path) -> io::Result<()> {
             }
         }
     }
-    fs::set_permissions(temp, fs::metadata(src)?.permissions())
+    match fs::set_permissions(temp, fs::metadata(src)?.permissions()) {
+        // FAT, exFAT and some network mounts keep no permissions.
+        Err(e)
+            if e.raw_os_error().is_some_and(|code| {
+                [libc::EPERM, libc::ENOTSUP, libc::EOPNOTSUPP].contains(&code)
+            }) =>
+        {
+            warn!(path = %src.display(), error = %e, "permissions not copied");
+            Ok(())
+        }
+        result => result,
+    }
 }
 
 pub(crate) fn unix_time(seconds: i64) -> std::time::SystemTime {

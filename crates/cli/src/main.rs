@@ -211,6 +211,7 @@ fn cli() -> Result<()> {
                 profile::save(&name, &config)?;
             }
             ProfileAction::Run { name, allow_hooks } => {
+                init::setup_tracing(false, false);
                 let config = profile::load(&name)?;
                 let hooks = config.hook_commands();
                 if !allow_hooks && !config.dry_run && !hooks.is_empty() {

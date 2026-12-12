@@ -661,6 +661,8 @@ impl CopyEngine {
                     }
                     if let Err(e) = std::fs::remove_file(src) {
                         warn!(path = %src.display(), error = %e, "move: failed to delete source file");
+                        // The move is incomplete, so the job did not succeed.
+                        progress.files_failed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     }
                 }
             }

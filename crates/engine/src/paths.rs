@@ -18,7 +18,7 @@ pub(crate) fn path_key(path: &Path) -> PathBuf {
     let name = path.to_string_lossy();
     // macOS also treats composed and decomposed accents as one name.
     #[cfg(target_os = "macos")]
-    let name: String = unicode_normalization::UnicodeNormalization::nfc(name.as_ref()).collect();
+    let name: String = unicode_normalization::UnicodeNormalization::nfc(&*name).collect();
     PathBuf::from(name.to_lowercase())
 }
 

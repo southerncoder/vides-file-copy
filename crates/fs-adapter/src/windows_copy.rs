@@ -38,7 +38,7 @@ pub(crate) fn wide(path: &Path) -> io::Result<Vec<u16>> {
     Ok(prefix.encode_utf16().chain(units).chain(Some(0)).collect())
 }
 
-fn set_attributes(path: &Path, attributes: u32) -> io::Result<()> {
+pub(crate) fn set_attributes(path: &Path, attributes: u32) -> io::Result<()> {
     let name = wide(path)?;
     // SAFETY: `name` is null-terminated and outlives the call.
     unsafe { SetFileAttributesW(PCWSTR(name.as_ptr()), FILE_FLAGS_AND_ATTRIBUTES(attributes)) }

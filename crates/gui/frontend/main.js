@@ -479,7 +479,8 @@
           .map(function (h) { return [h.executable].concat(h.args || []).join(' '); });
         var allow = hooks.length > 0 && !cfg.dry_run
           && window.confirm('This job runs these commands:\n\n' + hooks.join('\n') + '\n\nRun them?');
-        await invoke('start_job', { request: { config_json: JSON.stringify(cfg), allow_hooks: allow } });
+        var warnings = await invoke('start_job', { request: { config_json: JSON.stringify(cfg), allow_hooks: allow } });
+        if (warnings && warnings.length) showError(warnings.join('; '));
         pollTimer      = setInterval(poll, 300);
         activePollTimer = setInterval(updateActiveRows, 50);
       } catch (e) { showError(String(e)); resetButtons(); }

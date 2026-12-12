@@ -92,3 +92,20 @@ fn source_reserved_names_are_not_copied() {
     assert!(dst.join("a.txt").exists());
     assert!(!dst.join(".videcopy-trash").exists());
 }
+
+#[test]
+fn an_empty_source_is_refused_even_with_no_percentage_limit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, dst) = (tmp.path().join("src"), tmp.path().join("dst"));
+    fs::create_dir_all(&src).unwrap();
+    write(dst.join("keep.txt"), "k");
+    let cfg = job(&[&src], &dst, purge())
+        .purge(videcopy_domain::policy::PurgePolicy { permanent: true, max_percent: 100 })
+        .build()
+        .unwrap();
+
+    let result = engine(cfg).run().unwrap();
+
+    assert_eq!(result.purge_refused, Some(1));
+    assert!(dst.join("keep.txt").exists());
+}

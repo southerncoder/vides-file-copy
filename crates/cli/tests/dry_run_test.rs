@@ -52,3 +52,31 @@ fn profile_with_hooks_needs_allow_hooks() {
     let allowed = videcopy().args(["profile", "run", "p", "--allow-hooks"]).output().unwrap();
     assert!(allowed.status.success(), "{}", String::from_utf8_lossy(&allowed.stderr));
 }
+
+#[test]
+fn profile_run_prints_ignored_settings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, dst) = (tmp.path().join("src"), tmp.path().join("dst"));
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("a.txt"), "a").unwrap();
+    let videcopy = || {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_videcopy"));
+        command.env("VIDECOPY_PROFILE_DIR", tmp.path().join("profiles"));
+        command
+    };
+    let saved = videcopy()
+        .args(["profile", "save", "p"])
+        .arg(&src)
+        .arg("--destination")
+        .arg(&dst)
+        .args(["--search-threads", "8"])
+        .output()
+        .unwrap();
+    assert!(saved.status.success(), "{}", String::from_utf8_lossy(&saved.stderr));
+
+    let run = videcopy().args(["profile", "run", "p"]).output().unwrap();
+
+    let text = [run.stdout, run.stderr].concat();
+    let text = String::from_utf8_lossy(&text);
+    assert!(text.contains("search threads"), "{text}");
+}

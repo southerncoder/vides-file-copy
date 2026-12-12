@@ -41,7 +41,7 @@ pub struct Cli {
     #[arg(long = "purge-permanently")]
     pub purge_permanently: bool,
 
-    /// Refuse to purge more than this percentage of the destination (100 = no limit).
+    /// Refuse to purge more than this percentage of the destination (100 = no limit; an empty source is always refused).
     #[arg(long = "max-purge-percent", default_value_t = 50,
           value_parser = clap::value_parser!(u8).range(0..=100))]
     pub max_purge_percent: u8,

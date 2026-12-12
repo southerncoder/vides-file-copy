@@ -139,3 +139,23 @@ fn attributes_are_copied_on_request() {
 
     assert_ne!(fs::metadata(dst.join("a.txt")).unwrap().file_attributes() & 0x2, 0);
 }
+
+/// A source another program holds open cannot be deleted; the move is then incomplete.
+#[cfg(windows)]
+#[test]
+fn a_move_that_cannot_delete_its_source_reports_a_failure() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, dst) = (tmp.path().join("src"), tmp.path().join("dst"));
+    write(src.join("a.txt"), "a");
+    // Share reading only, so deleting is refused.
+    let _held = fs::File::options().read(true).share_mode(1).open(src.join("a.txt")).unwrap();
+    let cfg = job(&[&src], &dst, CopyMode { move_files: true, ..Default::default() })
+        .build()
+        .unwrap();
+
+    let result = engine(cfg).run().unwrap();
+
+    assert!(src.join("a.txt").exists());
+    assert!(!result.is_success(), "a source was left behind");
+}

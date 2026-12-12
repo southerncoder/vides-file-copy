@@ -221,9 +221,17 @@ pub(crate) fn resume_job_inner(state: &JobState) {
 pub fn start_job(
     request: StartJobRequest,
     state: State<'_, JobState>,
-) -> Result<(), String> {
+) -> Result<Vec<String>, String> {
     require_hook_consent(&request.config_json, request.allow_hooks)?;
-    start_job_inner(&request.config_json, &state)
+    let warnings = job_warnings(&request.config_json)?;
+    start_job_inner(&request.config_json, &state)?;
+    Ok(warnings)
+}
+
+/// The settings this job asks for that will be ignored, for showing the user.
+pub(crate) fn job_warnings(config_json: &str) -> Result<Vec<String>, String> {
+    let config: JobConfig = serde_json::from_str(config_json).map_err(|e| e.to_string())?;
+    videcopy_domain::validate::validate(&config)
 }
 
 /// Refuse a job that would run commands the user has not agreed to.
@@ -654,6 +662,18 @@ mod tests {
         let conf: serde_json::Value =
             serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         assert!(conf["app"]["security"]["csp"].is_string(), "no CSP");
+    }
+
+    #[test]
+    fn ignored_settings_are_reported_to_the_page() {
+        let mut config = videcopy_domain::config::JobConfigBuilder::new()
+            .source("a")
+            .destination("b")
+            .build()
+            .unwrap();
+        config.concurrency.serialize_disk_access = true;
+        let warnings = job_warnings(&serde_json::to_string(&config).unwrap()).unwrap();
+        assert!(warnings[0].contains("serialize"), "{warnings:?}");
     }
 
     #[test]

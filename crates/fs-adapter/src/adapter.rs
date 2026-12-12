@@ -1,5 +1,4 @@
 ﻿use std::fs;
-#[cfg(not(windows))]
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
@@ -219,7 +218,7 @@ fn walk_recursive(
 
 /// Apply `/+R`, `/-R`, etc. attribute mutations to `dst` after it has been copied.
 /// No-op on non-Windows; on Windows uses SetFileAttributesW via std permissions.
-pub(crate) fn apply_attribute_mutation(dst: &Path, mutation: &AttributeMutation) {
+pub(crate) fn apply_attribute_mutation(dst: &Path, mutation: &AttributeMutation) -> io::Result<()> {
     #[cfg(windows)]
     {
         use videcopy_domain::policy::AttributeFilter;
@@ -241,35 +240,25 @@ pub(crate) fn apply_attribute_mutation(dst: &Path, mutation: &AttributeMutation)
         let set_mask   = filter_to_mask(&mutation.set);
         let clear_mask = filter_to_mask(&mutation.clear);
         if set_mask == 0 && clear_mask == 0 {
-            return;
+            return Ok(());
         }
 
         // Read current attributes, apply set/clear, write back.
         // std::fs::set_permissions only controls the readonly bit;
         // for the full bitmask we use the Windows API via std::os::windows::fs.
-        let Ok(meta) = fs::metadata(dst) else { return };
+        let meta = fs::metadata(dst)?;
         use std::os::windows::fs::MetadataExt;
         let mut attrs = meta.file_attributes();
         attrs |= set_mask;
         attrs &= !clear_mask;
 
-        // SetFileAttributes via the windows-sys crate is the cleanest path,
-        // but to avoid adding a heavy dependency we use a raw extern declaration.
-        use std::os::windows::ffi::OsStrExt;
-        let wide: Vec<u16> = dst.as_os_str().encode_wide().chain(Some(0)).collect();
-        // SAFETY: wide is a valid null-terminated UTF-16 path; attrs is a valid u32.
-        unsafe {
-            #[link(name = "kernel32")]
-            unsafe extern "system" {
-                fn SetFileAttributesW(lpFileName: *const u16, dwFileAttributes: u32) -> i32;
-            }
-            SetFileAttributesW(wide.as_ptr(), attrs);
-        }
+        crate::windows_copy::set_attributes(dst, attrs)
     }
 
     #[cfg(not(windows))]
     {
         let _ = (dst, mutation);
+        Ok(())
     }
 }
 

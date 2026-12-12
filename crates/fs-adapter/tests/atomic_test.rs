@@ -212,3 +212,32 @@ fn source_times_and_attributes_are_not_carried_over_unasked() {
     #[cfg(windows)]
     assert!(!meta.permissions().readonly());
 }
+
+#[cfg(windows)]
+#[test]
+fn a_new_copy_is_marked_for_backup() {
+    use std::os::windows::fs::MetadataExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, dst) = (tmp.path().join("src.txt"), tmp.path().join("dst.txt"));
+    fs::write(&src, "a").unwrap();
+
+    adapter().copy_file(&src, &dst, &chunked()).unwrap();
+
+    assert_ne!(fs::metadata(&dst).unwrap().file_attributes() & 0x20, 0, "no archive bit");
+}
+
+#[cfg(windows)]
+#[test]
+fn attribute_changes_apply_to_long_paths() {
+    use std::os::windows::fs::MetadataExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("src.txt");
+    let dst = tmp.path().join("d".repeat(150)).join("e".repeat(150)).join("dst.txt");
+    fs::write(&src, "a").unwrap();
+    let mut options = chunked();
+    options.attribute_mutation.set.hidden = true;
+
+    adapter().copy_file(&src, &dst, &options).unwrap();
+
+    assert_ne!(fs::metadata(&dst).unwrap().file_attributes() & 0x2, 0, "not hidden");
+}
