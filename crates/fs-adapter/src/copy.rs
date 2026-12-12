@@ -71,7 +71,11 @@ pub fn copy_atomic(src: &Path, dst: &Path, options: &CopyOptions) -> Result<u64,
     }
 
     let mut temp = Temp { path: temp_path(dir), keep: false };
+    let before = stamp(src);
     let bytes = write_temp(src, dst, &temp.path, options)?;
+    if stamp(src) != before {
+        return Err(FsError::SourceChanged { path: src.display().to_string() });
+    }
 
     if options.copy_timestamps
         && let Err(e) = copy_timestamps(src, &temp.path)
@@ -100,6 +104,12 @@ pub fn copy_atomic(src: &Path, dst: &Path, options: &CopyOptions) -> Result<u64,
     Ok(bytes)
 }
 
+/// Size and modification time, enough to notice a file being rewritten.
+pub fn stamp(path: &Path) -> Option<(u64, std::time::SystemTime)> {
+    let meta = fs::metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()?))
+}
+
 /// Stream `src` into `temp` and flush it to disk. Errors name `dst`, not the
 /// temporary file.
 fn write_temp(src: &Path, dst: &Path, temp: &Path, options: &CopyOptions) -> Result<u64, FsError> {
@@ -125,6 +135,9 @@ fn write_temp(src: &Path, dst: &Path, temp: &Path, options: &CopyOptions) -> Res
         total += n as u64;
         if let Some(counter) = counter {
             counter.store(total, Ordering::Relaxed);
+        }
+        if let Some(hook) = &options.on_block {
+            hook.run();
         }
     }
     output.sync_all().map_err(|e| FsError::io(dst.display(), e))?;

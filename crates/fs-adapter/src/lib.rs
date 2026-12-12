@@ -9,7 +9,7 @@ pub mod copy;
 pub mod error;
 pub mod walk;
 
-pub use adapter::{CopyOptions, FilesystemAdapter, LocalAdapter};
+pub use adapter::{BlockHook, CopyOptions, FilesystemAdapter, LocalAdapter};
 pub use error::FsError;
 pub use walk::WalkEntry;
 

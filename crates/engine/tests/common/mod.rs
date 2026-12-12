@@ -58,6 +58,7 @@ impl FilesystemAdapter for FaultAdapter {
             Fault::PanicCopy(n) if name == n => panic!("injected panic"),
             Fault::Corrupt(n) if name == n => {
                 let len = fs::metadata(src).unwrap().len() as usize;
+                fs::create_dir_all(dst.parent().unwrap()).unwrap();
                 fs::write(dst, vec![b'!'; len]).unwrap();
                 Ok(len as u64)
             }

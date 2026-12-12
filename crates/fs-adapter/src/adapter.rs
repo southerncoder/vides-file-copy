@@ -33,6 +33,26 @@ const ATTR_TEMPORARY: u32 = 0x0100;
 #[cfg(windows)]
 const ATTR_OFFLINE: u32 = 0x1000;
 
+/// Test hook run after each block; lets tests change things mid-copy.
+#[derive(Clone)]
+pub struct BlockHook(Arc<dyn Fn() + Send + Sync>);
+
+impl BlockHook {
+    pub fn new(f: impl Fn() + Send + Sync + 'static) -> Self {
+        Self(Arc::new(f))
+    }
+
+    pub(crate) fn run(&self) {
+        (self.0)()
+    }
+}
+
+impl std::fmt::Debug for BlockHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("BlockHook")
+    }
+}
+
 /// Options for a single file copy operation.
 #[derive(Debug, Clone, Default)]
 pub struct CopyOptions {
@@ -52,6 +72,7 @@ pub struct CopyOptions {
     /// When `Some`, a manual read+write loop is used so the counter reflects
     /// in-flight progress rather than only the final total.
     pub progress_counter: Option<Arc<AtomicU64>>,
+    pub on_block: Option<BlockHook>,
 }
 
 /// Trait representing all filesystem operations needed by the engine.

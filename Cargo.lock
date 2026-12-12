@@ -4648,6 +4648,7 @@ dependencies = [
  "crossbeam-channel",
  "ignore",
  "same-file",
+ "tempfile",
  "thiserror 2.0.18",
  "tracing",
  "videcopy-domain",

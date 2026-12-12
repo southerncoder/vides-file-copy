@@ -113,3 +113,27 @@ fn long_paths_copy() {
 
     assert_eq!(fs::read_to_string(&dst).unwrap(), "new");
 }
+
+#[test]
+fn a_source_that_changes_during_copy_is_an_error() {
+    use std::io::Write;
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, dst) = (tmp.path().join("src.txt"), tmp.path().join("dst.txt"));
+    fs::write(&src, "abc").unwrap();
+
+    let appender = src.clone();
+    let options = CopyOptions {
+        on_block: Some(videcopy_fs_adapter::BlockHook::new(move || {
+            let mut f = fs::OpenOptions::new().append(true).open(&appender).unwrap();
+            // Only once, or the copy would never reach end of file.
+            if f.metadata().unwrap().len() < 6 {
+                f.write_all(b"def").unwrap();
+            }
+        })),
+        ..chunked()
+    };
+    let result = adapter().copy_file(&src, &dst, &options);
+
+    assert!(matches!(result, Err(videcopy_fs_adapter::FsError::SourceChanged { .. })), "{result:?}");
+    assert!(!dst.exists());
+}

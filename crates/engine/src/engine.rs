@@ -12,6 +12,7 @@ use tracing::{error, info, warn};
 use videcopy_domain::config::JobConfig;
 use videcopy_domain::policy::{CollisionPolicy, FilterPolicy, VerifyPolicy};
 use videcopy_fs_adapter::adapter::{CopyOptions, FilesystemAdapter, LocalAdapter};
+use videcopy_fs_adapter::copy::stamp;
 use videcopy_fs_adapter::walk::WalkEntry;
 use videcopy_verify_log::verify::{verify_files, VerifyItem, VerifyResult};
 
@@ -384,8 +385,10 @@ impl CopyEngine {
         // ── Stage 2: Copy workers ─────────────────────────────────────────────
         let copy_threads = config.concurrency.directory_copy_threads.max(1) as usize;
         let copy_options = build_copy_options(&config);
+        // A move deletes the source, so it always verifies first.
         let need_verify = !matches!(config.verify, VerifyPolicy::None)
-            || config.copy_mode.verify_after_copy;
+            || config.copy_mode.verify_after_copy
+            || config.copy_mode.move_files;
 
         let compare_policy = config.compare.clone();
         let move_files = config.copy_mode.move_files;
@@ -404,8 +407,8 @@ impl CopyEngine {
             let paused = Arc::clone(&paused);
             let fatal_codes = config.error.fatal_error_codes.clone();
 
-            worker_handles.push(thread::spawn(move || -> Vec<(PathBuf, PathBuf)> {
-                let mut copied_pairs: Vec<(PathBuf, PathBuf)> = Vec::new();
+            worker_handles.push(thread::spawn(move || -> Vec<CopiedPair> {
+                let mut copied_pairs: Vec<CopiedPair> = Vec::new();
                 for item in &rx {
                     // Honour pause: wait until resumed or cancelled.
                     while paused.load(Ordering::Relaxed)
@@ -481,17 +484,13 @@ impl CopyEngine {
                     progress.push_completed(name, item.size, outcome, src_path, dst_path);
 
                     if ok && need_verify {
-                        copied_pairs.push((item.src.clone(), item.dst.clone()));
+                        copied_pairs.push(CopiedPair {
+                            stamp: stamp(&item.src),
+                            src: item.src.clone(),
+                            dst: item.dst.clone(),
+                        });
                     }
 
-                    // /M — move: delete source file after successful copy.
-                    // With verification on, deletion waits for the verify pass.
-                    if ok && move_files && !dry_run && !need_verify {
-                        if let Err(e) = std::fs::remove_file(&item.src) {
-                            warn!(path = %item.src.display(), error = %e,
-                                  "move: failed to delete source file");
-                        }
-                    }
                 }
                 copied_pairs
             }));
@@ -504,7 +503,7 @@ impl CopyEngine {
         let walk_complete = walk_handle.join().unwrap_or(false);
         let routed = router_handle.join();
 
-        let mut verify_pairs: Vec<(PathBuf, PathBuf)> = Vec::new();
+        let mut verify_pairs: Vec<CopiedPair> = Vec::new();
         for h in worker_handles {
             if let Ok(pairs) = h.join() {
                 verify_pairs.extend(pairs);
@@ -515,7 +514,7 @@ impl CopyEngine {
         if self.cancelled.load(Ordering::Relaxed) {
             if matches!(config.cancellation.cleanup, videcopy_domain::CancelCleanup::Delete) {
                 // A destination whose source is gone is the only copy left.
-                for (_, dst) in verify_pairs.iter().filter(|(src, _)| src.exists()) {
+                for CopiedPair { dst, .. } in verify_pairs.iter().filter(|p| p.src.exists()) {
                     if let Err(e) = std::fs::remove_file(dst) {
                         warn!(path = %dst.display(), error = %e, "cancel cleanup: failed to delete");
                     } else {
@@ -545,13 +544,11 @@ impl CopyEngine {
         }
 
         // ── Post-copy verify pass ─────────────────────────────────────────────
-        let moved_candidates: Vec<PathBuf> =
-            verify_pairs.iter().map(|(src, _)| src.clone()).collect();
+        let moved_candidates: Vec<(PathBuf, Option<(u64, std::time::SystemTime)>)> =
+            verify_pairs.iter().map(|p| (p.src.clone(), p.stamp)).collect();
         let verify_result = if need_verify && !verify_pairs.is_empty() {
-            let policy = if config.copy_mode.verify_after_copy
-                && matches!(config.verify, VerifyPolicy::None)
-            {
-                // /V with no explicit hash policy → Blake3 (our default).
+            let policy = if matches!(config.verify, VerifyPolicy::None) {
+                // /V or /M with no explicit hash policy → Blake3 (our default).
                 VerifyPolicy::Blake3
             } else {
                 config.verify.clone()
@@ -559,7 +556,7 @@ impl CopyEngine {
 
             let items: Vec<VerifyItem> = verify_pairs
                 .into_iter()
-                .map(|(src, dst)| VerifyItem { source: src, destination: dst })
+                .map(|p| VerifyItem { source: p.src, destination: p.dst })
                 .collect();
 
             match verify_files(&items, &policy) {
@@ -594,7 +591,12 @@ impl CopyEngine {
         if move_files {
             if let Some(verify) = &verify_result {
                 let bad: HashSet<&PathBuf> = verify.mismatches.iter().map(|m| &m.source).collect();
-                for src in moved_candidates.iter().filter(|src| !bad.contains(src)) {
+                for (src, copied) in moved_candidates.iter().filter(|(src, _)| !bad.contains(src)) {
+                    if stamp(src) != *copied {
+                        warn!(path = %src.display(), "move: source changed after copy; keeping it");
+                        progress.files_failed.fetch_add(1, Ordering::Relaxed);
+                        continue;
+                    }
                     if let Err(e) = std::fs::remove_file(src) {
                         warn!(path = %src.display(), error = %e, "move: failed to delete source file");
                     }
@@ -621,6 +623,13 @@ impl CopyEngine {
 
         Ok(result)
     }
+}
+
+/// A file that was copied and still needs verifying or deleting.
+struct CopiedPair {
+    src: PathBuf,
+    dst: PathBuf,
+    stamp: Option<(u64, std::time::SystemTime)>,
 }
 
 /// Add a history row for a file that never reaches a copy worker.
@@ -664,6 +673,7 @@ fn build_copy_options(config: &JobConfig) -> CopyOptions {
         attribute_mutation: config.metadata.attribute_mutation.clone(),
         block_size: config.concurrency.file_copy_block_size,
         progress_counter: None, // set per-item in the worker loop
+        on_block: None,
     }
 }
 

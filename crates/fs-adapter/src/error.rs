@@ -4,6 +4,9 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum FsError {
+    #[error("source changed while being copied: {path}")]
+    SourceChanged { path: String },
+
     #[error("source not found: {0}")]
     SourceNotFound(String),
 
@@ -44,6 +47,7 @@ impl FsError {
                     | std::io::ErrorKind::WouldBlock
                     | std::io::ErrorKind::Interrupted
             ),
+            FsError::SourceChanged { .. } => true,
             _ => false,
         }
     }
