@@ -583,7 +583,6 @@ impl Cli {
                         ..Default::default()
                     },
                 },
-                ..Default::default()
             })
             .concurrency(ConcurrencyPolicy {
                 directory_copy_threads: self.threads,
@@ -677,7 +676,6 @@ impl Cli {
                 force_overwrite_readonly: self.force_overwrite,
                 security_same: self.security_same_skip,
                 security_different: self.security_diff_copy,
-                ..Default::default()
             })
             .dry_run(self.dry_run)
             .build()

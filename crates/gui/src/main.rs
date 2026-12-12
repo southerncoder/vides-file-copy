@@ -44,12 +44,11 @@ fn main() {
                     .tooltip("VideCopy — Idle")
                     .on_tray_icon_event(|tray, event| {
                         use tauri::tray::TrayIconEvent;
-                        if matches!(event, TrayIconEvent::Click { .. }) {
-                            if let Some(win) = tray.app_handle().get_webview_window("main") {
+                        if matches!(event, TrayIconEvent::Click { .. })
+                            && let Some(win) = tray.app_handle().get_webview_window("main") {
                                 let _ = win.show();
                                 let _ = win.set_focus();
                             }
-                        }
                     })
                     .build(app)?;
             }

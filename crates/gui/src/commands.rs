@@ -753,7 +753,7 @@ mod tests {
         let src = tempfile::tempdir().unwrap();
         let dst = tempfile::tempdir().unwrap();
         fs::write(src.path().join("alpha.txt"), b"hello world").unwrap();
-        fs::write(src.path().join("beta.bin"),  &[0u8; 128]).unwrap();
+        fs::write(src.path().join("beta.bin"),  [0u8; 128]).unwrap();
 
         let config = JobConfigBuilder::new()
             .source(src.path())
@@ -1235,7 +1235,7 @@ mod real_file_tests {
                 let p = entry.path();
                 if p.is_dir() {
                     n += count_ext(&p, ext);
-                } else if p.extension().map_or(false, |x| x == ext) {
+                } else if p.extension().is_some_and(|x| x == ext) {
                     n += 1;
                 }
             }
@@ -1339,8 +1339,10 @@ mod real_file_tests {
         //
         {
             let dst = make_sandbox("scenario_filter_log");
-            let mut filter = FilterPolicy::default();
-            filter.exclude_files = vec!["*.log".to_string()];
+            let filter = FilterPolicy {
+                exclude_files: vec!["*.log".to_string()],
+                ..Default::default()
+            };
             let cfg4 = JobConfigBuilder::new()
                 .source(ORIGINAL_TEMP)
                 .destination(&dst)

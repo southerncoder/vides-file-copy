@@ -5,7 +5,7 @@
 //!  - Default behaviour (no flags): ALWAYS copy, regardless of timestamps or sizes.
 //!  - EXP-06: /FSS and /FSD flags are OR-combined with other conditions.
 //!  - EXP-07: Condition flags (/TSS, /FSS, …) use OR semantics — any single
-//!            matching condition is sufficient to trigger a copy.
+//!    matching condition is sufficient to trigger a copy.
 //!  - /TSU explicitly enables "copy if src is newer" (not the default).
 //!
 //! The logic implemented here:

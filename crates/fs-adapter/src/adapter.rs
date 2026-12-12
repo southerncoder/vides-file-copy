@@ -208,12 +208,11 @@ fn walk_recursive(
             break;
         }
 
-        if enter {
-            if let Err(e) = walk_recursive(&path, tx, descend, unreadable) {
+        if enter
+            && let Err(e) = walk_recursive(&path, tx, descend, unreadable) {
                 warn!(path = %path.display(), error = %e, "unreadable folder; skipping");
                 unreadable.push(path);
             }
-        }
     }
     Ok(())
 }

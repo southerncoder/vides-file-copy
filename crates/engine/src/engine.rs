@@ -565,8 +565,8 @@ impl CopyEngine {
         }
 
         // ── Cancellation cleanup (ENH-07) ─────────────────────────────────────
-        if self.control.is_cancelled() {
-            if matches!(config.cancellation.cleanup, videcopy_domain::CancelCleanup::Delete) {
+        if self.control.is_cancelled()
+            && matches!(config.cancellation.cleanup, videcopy_domain::CancelCleanup::Delete) {
                 // A destination whose source is gone is the only copy left.
                 for CopiedPair { dst, .. } in verify_pairs.iter().filter(|p| p.src.exists()) {
                     if let Err(e) = std::fs::remove_file(dst) {
@@ -576,7 +576,6 @@ impl CopyEngine {
                     }
                 }
             }
-        }
 
         // ── Purge pass ────────────────────────────────────────────────────────
         let mut purged = PurgeOutcome::default();
@@ -651,8 +650,8 @@ impl CopyEngine {
         };
 
         // /M with verification: delete only sources whose copy checked out.
-        if move_files {
-            if let Some(verify) = &verify_result {
+        if move_files
+            && let Some(verify) = &verify_result {
                 let bad: HashSet<&PathBuf> = verify.mismatches.iter().map(|m| &m.source).collect();
                 for (src, copied) in moved_candidates.iter().filter(|(src, _)| !bad.contains(src)) {
                     if stamp(src) != *copied {
@@ -665,7 +664,6 @@ impl CopyEngine {
                     }
                 }
             }
-        }
 
         let result = EngineResult {
             files_copied: progress.files_copied.load(std::sync::atomic::Ordering::SeqCst),
@@ -764,6 +762,7 @@ pub fn copy_options(config: &JobConfig) -> CopyOptions {
 ///
 /// If a non-transient I/O error carries an OS code listed in
 /// `fatal_error_codes`, the `cancelled` flag is set so all workers stop.
+#[allow(clippy::too_many_arguments)]
 fn copy_with_retry(
     worker_id: usize,
     item: &WorkItem,
@@ -828,8 +827,8 @@ fn copy_with_retry(
                     "copy failed"
                 );
                 // Check if this OS error code should abort the whole job.
-                if let Some(code) = e.os_error_code() {
-                    if fatal_error_codes.contains(&code) {
+                if let Some(code) = e.os_error_code()
+                    && fatal_error_codes.contains(&code) {
                         warn!(
                             worker_id,
                             code,
@@ -837,7 +836,6 @@ fn copy_with_retry(
                         );
                         control.cancel();
                     }
-                }
                 progress.files_failed.fetch_add(1, Ordering::Relaxed);
                 return false;
             }

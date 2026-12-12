@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 /// Maps to F-COPY-01 … F-COPY-07.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Default)]
 pub struct CopyMode {
     /// /P — delete destination files absent from source.
     pub purge: bool,
@@ -19,18 +20,6 @@ pub struct CopyMode {
     pub preprocess: bool,
 }
 
-impl Default for CopyMode {
-    fn default() -> Self {
-        Self {
-            purge: false,
-            move_files: false,
-            consolidate: false,
-            verify_after_copy: false,
-            dirs_only: false,
-            preprocess: false,
-        }
-    }
-}
 
 // ─── Compare Policy ──────────────────────────────────────────────────────────
 
@@ -144,6 +133,7 @@ pub struct AttributeFilter {
 
 /// Maps to F-FLT-01 … F-FLT-10.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Default)]
 pub struct FilterPolicy {
     /// /FIF — include files matching these glob patterns
     pub include_files: Vec<String>,
@@ -171,24 +161,6 @@ pub struct FilterPolicy {
     pub exclude_before: Option<i64>,
 }
 
-impl Default for FilterPolicy {
-    fn default() -> Self {
-        Self {
-            include_files: vec![],
-            include_dirs: vec![],
-            exclude_files: vec![],
-            exclude_dirs: vec![],
-            include_file_attrs: AttributeFilter::default(),
-            include_dir_attrs: AttributeFilter::default(),
-            exclude_file_attrs: AttributeFilter::default(),
-            exclude_dir_attrs: AttributeFilter::default(),
-            include_after: None,
-            include_before: None,
-            exclude_after: None,
-            exclude_before: None,
-        }
-    }
-}
 
 // ─── Metadata Policy ─────────────────────────────────────────────────────────
 
@@ -214,6 +186,7 @@ pub struct AttributeMutation {
 
 /// Maps to F-META-01 … F-META-09.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Default)]
 pub struct MetadataPolicy {
     /// /CT — copy source timestamps to destination
     pub copy_timestamps: bool,
@@ -228,18 +201,6 @@ pub struct MetadataPolicy {
     pub attribute_mutation: AttributeMutation,
 }
 
-impl Default for MetadataPolicy {
-    fn default() -> Self {
-        Self {
-            copy_timestamps: false,
-            copy_attributes: false,
-            copy_security: false,
-            security_fields: SecurityCopyFields::default(),
-            set_date: None,
-            attribute_mutation: AttributeMutation::default(),
-        }
-    }
-}
 
 // ─── Concurrency Policy ──────────────────────────────────────────────────────
 

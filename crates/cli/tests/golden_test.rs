@@ -79,7 +79,7 @@ fn build_corpus(src: &Path) {
     fs::write(src.join("alpha.txt"), b"alpha content").unwrap();
     fs::write(src.join("beta.log"), b"beta log data").unwrap();
     fs::write(src.join("subdir/gamma.txt"), b"gamma nested").unwrap();
-    fs::write(src.join("subdir/delta.bin"), &[0xABu8; 512]).unwrap();
+    fs::write(src.join("subdir/delta.bin"), [0xABu8; 512]).unwrap();
 }
 
 // ── tests ─────────────────────────────────────────────────────────────────────

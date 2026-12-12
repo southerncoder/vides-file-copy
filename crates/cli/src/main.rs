@@ -29,6 +29,8 @@ enum Command {
     },
 }
 
+// `Save` carries every copy option; one value exists per run.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Subcommand)]
 enum ProfileAction {
     /// Save the current options as a named profile.

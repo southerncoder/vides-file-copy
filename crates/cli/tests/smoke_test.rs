@@ -18,7 +18,7 @@ fn basic_copy_smoke_test() {
     fs::create_dir(src_dir.path().join("sub")).unwrap();
     fs::write(src_dir.path().join("hello.txt"), b"hello world").unwrap();
     fs::write(src_dir.path().join("sub/nested.txt"), b"nested content").unwrap();
-    fs::write(src_dir.path().join("data.bin"), &[0u8; 4096]).unwrap();
+    fs::write(src_dir.path().join("data.bin"), [0u8; 4096]).unwrap();
 
     let config = JobConfigBuilder::new()
         .source(src_dir.path())
@@ -75,7 +75,7 @@ fn verify_blake3_passes_for_correct_copy() {
     let dst_dir = tempfile::tempdir().unwrap();
 
     fs::write(src_dir.path().join("a.txt"), b"verify me").unwrap();
-    fs::write(src_dir.path().join("b.bin"), &[42u8; 8192]).unwrap();
+    fs::write(src_dir.path().join("b.bin"), [42u8; 8192]).unwrap();
 
     let config = JobConfigBuilder::new()
         .source(src_dir.path())

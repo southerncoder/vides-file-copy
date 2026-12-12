@@ -39,7 +39,7 @@ fn copy_basic_copies_all_files() {
     let src = tempdir();
     let dst = tempdir();
     fs::write(src.path().join("hello.txt"), b"hello world").unwrap();
-    fs::write(src.path().join("data.bin"),  &[0xABu8; 256]).unwrap();
+    fs::write(src.path().join("data.bin"),  [0xABu8; 256]).unwrap();
     fs::create_dir(src.path().join("sub")).unwrap();
     fs::write(src.path().join("sub/nested.txt"), b"nested").unwrap();
 
@@ -98,7 +98,7 @@ fn copy_verify_passes_for_correct_copy() {
     let src = tempdir();
     let dst = tempdir();
     fs::write(src.path().join("a.txt"), b"verify me").unwrap();
-    fs::write(src.path().join("b.bin"), &[42u8; 4096]).unwrap();
+    fs::write(src.path().join("b.bin"), [42u8; 4096]).unwrap();
 
     richcopy()
         .args(["copy", src.path().to_str().unwrap(),
@@ -810,7 +810,7 @@ fn compat_purge_flag_translated() {
 fn compat_multiple_flags_translated() {
     let src = tempdir();
     let dst = tempdir();
-    fs::write(src.path().join("f.bin"), &[0u8; 64]).unwrap();
+    fs::write(src.path().join("f.bin"), [0u8; 64]).unwrap();
 
     richcopy()
         .args([src.path().to_str().unwrap(),

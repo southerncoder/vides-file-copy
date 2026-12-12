@@ -31,19 +31,17 @@ pub fn should_include_file(entry: &WalkEntry, policy: &FilterPolicy) -> bool {
         .unwrap_or("");
 
     // ── Name-based include ────────────────────────────────────────────────────
-    if !policy.include_files.is_empty() {
-        if !policy.include_files.iter().any(|p| glob_match(p, name)) {
+    if !policy.include_files.is_empty()
+        && !policy.include_files.iter().any(|p| glob_match(p, name)) {
             return false; // not in the include candidate set
         }
-    }
 
     // ── Attribute-based include (OR) ─────────────────────────────────────────
     let attrs = entry.file_attributes;
-    if attrs_filter_active(&policy.include_file_attrs) {
-        if !attrs_match_any(&policy.include_file_attrs, attrs) {
+    if attrs_filter_active(&policy.include_file_attrs)
+        && !attrs_match_any(&policy.include_file_attrs, attrs) {
             return false; // no matching attribute → excluded
         }
-    }
 
     // ── Name-based exclude (takes priority over include) ──────────────────────
     if policy.exclude_files.iter().any(|p| glob_match(p, name)) {
@@ -57,26 +55,22 @@ pub fn should_include_file(entry: &WalkEntry, policy: &FilterPolicy) -> bool {
 
     // ── Date-range filters ────────────────────────────────────────────────────
     let mtime = entry.modified_secs;
-    if let Some(after) = policy.include_after {
-        if mtime < after {
+    if let Some(after) = policy.include_after
+        && mtime < after {
             return false;
         }
-    }
-    if let Some(before) = policy.include_before {
-        if mtime > before {
+    if let Some(before) = policy.include_before
+        && mtime > before {
             return false;
         }
-    }
-    if let Some(after) = policy.exclude_after {
-        if mtime > after {
+    if let Some(after) = policy.exclude_after
+        && mtime > after {
             return false;
         }
-    }
-    if let Some(before) = policy.exclude_before {
-        if mtime < before {
+    if let Some(before) = policy.exclude_before
+        && mtime < before {
             return false;
         }
-    }
 
     true
 }
@@ -90,11 +84,10 @@ pub fn should_include_dir(entry: &WalkEntry, policy: &FilterPolicy) -> bool {
         .unwrap_or("");
 
     // Directory include glob: if set, directory must match to be traversed.
-    if !policy.include_dirs.is_empty() {
-        if !policy.include_dirs.iter().any(|p| glob_match(p, dir_name)) {
+    if !policy.include_dirs.is_empty()
+        && !policy.include_dirs.iter().any(|p| glob_match(p, dir_name)) {
             return false;
         }
-    }
 
     // Directory exclude glob.
     if policy.exclude_dirs.iter().any(|p| glob_match(p, dir_name)) {
@@ -104,11 +97,10 @@ pub fn should_include_dir(entry: &WalkEntry, policy: &FilterPolicy) -> bool {
     // Attribute-based include (OR): if any include attr bit is set, the directory
     // must match at least one of them to be traversed.
     let attrs = entry.file_attributes;
-    if attrs_filter_active(&policy.include_dir_attrs) {
-        if !attrs_match_any(&policy.include_dir_attrs, attrs) {
+    if attrs_filter_active(&policy.include_dir_attrs)
+        && !attrs_match_any(&policy.include_dir_attrs, attrs) {
             return false;
         }
-    }
 
     // Attribute-based exclude (OR): matching any excluded attribute bars the directory.
     if attrs_match_any(&policy.exclude_dir_attrs, attrs) {
@@ -144,7 +136,7 @@ pub fn glob_match(pattern: &str, text: &str) -> bool {
                         pi += 1; // skip `*`, try matching empty
                     }
                     c => {
-                        if c.to_ascii_lowercase() == text[ti].to_ascii_lowercase() {
+                        if c.eq_ignore_ascii_case(&text[ti]) {
                             pi += 1;
                             ti += 1;
                         } else if star_pi != usize::MAX {
