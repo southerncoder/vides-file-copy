@@ -6,36 +6,13 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
 
-use videcopy_domain::config::{JobConfig, JobConfigBuilder};
 use videcopy_domain::policy::{
     CollisionPolicy, ComparePolicy, CopyMode, FilterPolicy, SizePredicate, TimestampPredicate,
 };
-use videcopy_engine::{CopyEngine, CopyOutcome};
+use videcopy_engine::CopyOutcome;
 
-fn write(path: impl AsRef<Path>, content: &str) {
-    fs::create_dir_all(path.as_ref().parent().unwrap()).unwrap();
-    fs::write(path, content).unwrap();
-}
-
-fn read(path: impl AsRef<Path>) -> String {
-    fs::read_to_string(path).unwrap()
-}
-
-fn job(sources: &[&Path], dst: &Path, mode: CopyMode) -> JobConfigBuilder {
-    let mut builder = JobConfigBuilder::new().destination(dst).copy_mode(mode);
-    for source in sources {
-        builder = builder.source(*source);
-    }
-    builder
-}
-
-fn engine(config: JobConfig) -> CopyEngine {
-    CopyEngine::new(config.into_arc())
-}
-
-fn purge() -> CopyMode {
-    CopyMode { purge: true, ..Default::default() }
-}
+mod common;
+use common::*;
 
 fn consolidate_move() -> CopyMode {
     CopyMode { consolidate: true, move_files: true, ..Default::default() }

@@ -51,6 +51,11 @@ pub struct CopyEngine {
 impl CopyEngine {
     pub fn new(config: Arc<JobConfig>) -> Self {
         let adapter = Arc::new(LocalAdapter::new(Arc::clone(&config)));
+        Self::with_adapter(config, adapter)
+    }
+
+    /// Run the job against a different filesystem (tests inject failures here).
+    pub fn with_adapter(config: Arc<JobConfig>, adapter: Arc<dyn FilesystemAdapter>) -> Self {
         let progress = JobProgress::new();
         Self {
             config,
