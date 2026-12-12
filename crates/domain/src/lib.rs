@@ -12,7 +12,7 @@ pub use error::{CopyError, DomainError, VerifyError};
 pub use policy::{
     CancelCleanup, CancellationPolicy, CollisionPolicy, ComparePolicy, ConcurrencyPolicy,
     CopyMode, ErrorPolicy, FilterPolicy, HookCommand, LoggingPolicy, MetadataPolicy,
-    NetworkPolicy, ProcessPriority, SchedulingPolicy, VerifyPolicy,
+    NetworkPolicy, ProcessPriority, PurgePolicy, SchedulingPolicy, VerifyPolicy,
     validate_concurrency, validate_compare_policy,
 };
 

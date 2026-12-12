@@ -3,6 +3,7 @@
 use anyhow::Result;
 use clap::Parser;
 
+use videcopy_domain::PurgePolicy;
 use videcopy_domain::config::{JobConfig, JobConfigBuilder};
 use videcopy_domain::policy::{
     AttributeFilter, AttributeMutation, CancelCleanup, CancellationPolicy, CollisionPolicy,
@@ -35,6 +36,15 @@ pub struct Cli {
     /// /C — consolidate multiple sources without per-source subdirectory.
     #[arg(long = "consolidate", short = 'C')]
     pub consolidate: bool,
+
+    /// Delete purged files outright instead of keeping them in .videcopy-trash.
+    #[arg(long = "purge-permanently")]
+    pub purge_permanently: bool,
+
+    /// Refuse to purge more than this percentage of the destination (100 = no limit).
+    #[arg(long = "max-purge-percent", default_value_t = 50,
+          value_parser = clap::value_parser!(u8).range(0..=100))]
+    pub max_purge_percent: u8,
 
     /// /V — verify all copied files against source after copy.
     /// Windows may answer from its file cache rather than re-reading the disk.
@@ -482,6 +492,10 @@ impl Cli {
 
         builder
             .destination(self.destination)
+            .purge(PurgePolicy {
+                permanent: self.purge_permanently,
+                max_percent: self.max_purge_percent,
+            })
             .copy_mode(CopyMode {
                 purge: self.purge,
                 move_files: self.move_files,

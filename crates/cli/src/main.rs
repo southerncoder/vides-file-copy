@@ -171,6 +171,13 @@ fn fmt_bytes(bytes: u64) -> String {
 }
 
 fn main() -> Result<()> {
+    // Parsing this many options overflows the 1 MiB main thread of a Windows
+    // debug build, so the work runs on a thread with a larger stack.
+    let worker = std::thread::Builder::new().stack_size(8 << 20).spawn(cli)?;
+    worker.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+fn cli() -> Result<()> {
     let raw_args: Vec<std::ffi::OsString> = std::env::args_os().collect();
 
     // #6.61 — Legacy compatibility mode: detect flat-flag invocations that

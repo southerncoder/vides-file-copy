@@ -552,3 +552,19 @@ mod tests {
         assert!(validate_compare_policy(&policy).is_empty());
     }
 }
+
+/// How `purge` removes files the source no longer has.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct PurgePolicy {
+    /// Delete outright instead of moving into the quarantine folder.
+    pub permanent: bool,
+    /// Refuse to remove more than this share of the destination. 100 = no limit.
+    pub max_percent: u8,
+}
+
+impl Default for PurgePolicy {
+    fn default() -> Self {
+        Self { permanent: false, max_percent: 50 }
+    }
+}

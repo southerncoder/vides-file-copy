@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::policy::{
     CollisionPolicy, ComparePolicy, CancellationPolicy, ConcurrencyPolicy, CopyMode, ErrorPolicy,
-    FilterPolicy, LoggingPolicy, MetadataPolicy, NetworkPolicy, SchedulingPolicy, VerifyPolicy,
+    FilterPolicy, LoggingPolicy, MetadataPolicy, NetworkPolicy, PurgePolicy, SchedulingPolicy, VerifyPolicy,
 };
 
 /// Schema version embedded in every serialized profile.
@@ -36,6 +36,8 @@ pub struct JobConfig {
     pub cancellation: CancellationPolicy,
     /// ENH-04 — dry-run: plan but do not execute
     pub dry_run: bool,
+    #[serde(default)]
+    pub purge: PurgePolicy,
 }
 
 impl JobConfig {
@@ -63,6 +65,7 @@ pub struct JobConfigBuilder {
     collision: CollisionPolicy,
     cancellation: CancellationPolicy,
     dry_run: bool,
+    purge: PurgePolicy,
 }
 
 impl JobConfigBuilder {
@@ -146,6 +149,11 @@ impl JobConfigBuilder {
     }
 
     /// Build and validate the config.
+    pub fn purge(mut self, policy: PurgePolicy) -> Self {
+        self.purge = policy;
+        self
+    }
+
     pub fn build(self) -> Result<JobConfig, String> {
         if self.sources.is_empty() {
             return Err("at least one source path is required".into());
@@ -171,6 +179,7 @@ impl JobConfigBuilder {
             collision: self.collision,
             cancellation: self.cancellation,
             dry_run: self.dry_run,
+            purge: self.purge,
         })
     }
 }

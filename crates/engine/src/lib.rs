@@ -15,6 +15,7 @@ pub mod engine;
 pub mod filter;
 mod paths;
 pub mod progress;
+mod purge;
 pub mod work;
 
 pub use engine::{CopyEngine, EngineResult, substitute_hook_tokens};

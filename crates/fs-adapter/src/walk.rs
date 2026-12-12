@@ -14,3 +14,13 @@ pub struct WalkEntry {
     /// Windows `dwFileAttributes` bitmask; 0 on non-Windows.
     pub file_attributes: u32,
 }
+
+/// Folder that purged files are moved into.
+pub const QUARANTINE_DIR: &str = ".videcopy-trash";
+/// Held while a job writes into a destination.
+pub const LOCK_FILE: &str = ".videcopy.lock";
+
+/// Names VideCopy keeps for itself; they are never copied from a source.
+pub fn is_reserved_name(name: &str) -> bool {
+    name == QUARANTINE_DIR || name == LOCK_FILE || name.starts_with(crate::copy::TEMP_PREFIX)
+}

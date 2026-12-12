@@ -124,7 +124,14 @@ pub(crate) fn start_job_inner(config_json: &str, state: &JobState) -> Result<(),
     let error2    = Arc::clone(&error);
 
     thread::spawn(move || match engine.run() {
-        Ok(_)  => finished2.store(true, Relaxed),
+        Ok(result) => {
+            if let Some(n) = result.purge_refused {
+                *error2.lock().unwrap() = Some(format!(
+                    "purge refused: it would remove {n} files, too much of the destination"
+                ));
+            }
+            finished2.store(true, Relaxed);
+        }
         Err(e) => {
             *error2.lock().unwrap() = Some(e.to_string());
             finished2.store(true, Relaxed);

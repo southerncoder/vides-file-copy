@@ -154,6 +154,9 @@ fn walk_recursive(
                 continue;
             }
         };
+        if crate::walk::is_reserved_name(&entry.file_name().to_string_lossy()) {
+            continue;
+        }
         let path = entry.path();
         let meta = match entry.metadata() {
             Ok(meta) => meta,

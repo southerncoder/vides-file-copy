@@ -10,16 +10,17 @@ use crossbeam_channel::{bounded, Receiver};
 use tracing::{error, info, warn};
 
 use videcopy_domain::config::JobConfig;
-use videcopy_domain::policy::{CollisionPolicy, FilterPolicy, VerifyPolicy};
+use videcopy_domain::policy::{CollisionPolicy, VerifyPolicy};
 use videcopy_fs_adapter::adapter::{CopyOptions, FilesystemAdapter, LocalAdapter};
 use videcopy_fs_adapter::copy::stamp;
 use videcopy_fs_adapter::walk::WalkEntry;
 use videcopy_verify_log::verify::{verify_files, VerifyItem, VerifyResult};
 
 use crate::compare::should_copy;
-use crate::filter::{glob_match, should_include_dir, should_include_file};
+use crate::filter::{should_include_dir, should_include_file};
 use crate::paths::{ensure_no_overlap, path_key, renamed_destination};
 use crate::progress::{CopyOutcome, JobProgress};
+use crate::purge::{PurgeOutcome, purge_orphans};
 use crate::work::WorkItem;
 
 /// Summary produced at the end of a job run.
@@ -31,12 +32,16 @@ pub struct EngineResult {
     pub bytes_copied: u64,
     pub verify: Option<VerifyResult>,
     pub files_purged: u64,
+    /// Files purge declined to remove; see `PurgePolicy::max_percent`.
+    pub purge_refused: Option<u64>,
 }
 
 impl EngineResult {
     /// Every file copied and, if a verify pass ran, every copy checked out.
     pub fn is_success(&self) -> bool {
-        self.files_failed == 0 && self.verify.as_ref().is_none_or(|v| v.files_failed == 0)
+        self.files_failed == 0
+            && self.purge_refused.is_none()
+            && self.verify.as_ref().is_none_or(|v| v.files_failed == 0)
     }
 }
 
@@ -525,19 +530,14 @@ impl CopyEngine {
         }
 
         // ── Purge pass ────────────────────────────────────────────────────────
-        let mut files_purged = 0u64;
+        let mut purged = PurgeOutcome::default();
         if need_purge {
             // A partial expected set would mark good files as orphans.
             match &routed {
                 Ok(protected) if walk_complete && !self.cancelled.load(Ordering::Relaxed) => {
                     let expected = expected_dsts.lock().unwrap();
-                    files_purged = purge_orphans(
-                        &config.destination,
-                        &expected,
-                        protected,
-                        config.dry_run,
-                        &config.filter,
-                    );
+                    purged = purge_orphans(&expected, protected, &config);
+                    progress.files_failed.fetch_add(purged.failed, Ordering::Relaxed);
                 }
                 _ => warn!("purge skipped: the sources were not fully enumerated"),
             }
@@ -610,7 +610,8 @@ impl CopyEngine {
             files_failed: progress.files_failed.load(std::sync::atomic::Ordering::SeqCst),
             bytes_copied: progress.bytes_copied.load(std::sync::atomic::Ordering::SeqCst),
             verify: verify_result,
-            files_purged,
+            files_purged: purged.purged,
+            purge_refused: purged.refused,
         };
 
         info!(
@@ -749,71 +750,6 @@ fn copy_with_retry(
             }
         }
     }
-}
-
-/// Walk `dst_root` and delete any file not present in `expected`.  Returns the
-/// number of files deleted.
-fn purge_orphans(
-    dst_root: &Path,
-    expected: &HashSet<PathBuf>,
-    protected: &HashSet<PathBuf>,
-    dry_run: bool,
-    filter: &FilterPolicy,
-) -> u64 {
-    let mut count = 0u64;
-    let Ok(walker) = std::fs::read_dir(dst_root) else {
-        return 0;
-    };
-    // Use a manual stack to avoid recursion depth limits on deep trees.
-    let mut stack: Vec<std::fs::DirEntry> = walker.filter_map(|e| e.ok()).collect();
-
-    while let Some(entry) = stack.pop() {
-        let path = entry.path();
-        // `file_type` does not follow links; junctions and symlinks are left alone
-        // so nothing outside the destination is ever touched.
-        let Ok(file_type) = entry.file_type() else { continue };
-        if file_type.is_symlink() {
-            continue;
-        }
-        if file_type.is_dir() {
-            let name = entry.file_name();
-            let name = name.to_str().unwrap_or("");
-            if protected.contains(&path_key(&path))
-                || filter.exclude_dirs.iter().any(|pat| glob_match(pat, name))
-            {
-                continue;
-            }
-            if let Ok(children) = std::fs::read_dir(&path) {
-                stack.extend(children.filter_map(|e| e.ok()));
-            }
-        } else if !expected.contains(&path_key(&path)) {
-            // EXP-04: files matching the exclude filter must NOT be purged.
-            let file_name = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("");
-            let excluded = filter
-                .exclude_files
-                .iter()
-                .any(|pat| glob_match(pat, file_name));
-            if excluded {
-                continue;
-            }
-
-            if dry_run {
-                info!(path = %path.display(), "dry-run: would purge");
-            } else {
-                match std::fs::remove_file(&path) {
-                    Ok(()) => {
-                        info!(path = %path.display(), "purged");
-                        count += 1;
-                    }
-                    Err(e) => warn!(path = %path.display(), error = %e, "purge failed"),
-                }
-            }
-        }
-    }
-    count
 }
 
 /// Block until all source paths are accessible on the filesystem.
