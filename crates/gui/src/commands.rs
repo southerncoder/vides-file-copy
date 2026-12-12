@@ -485,7 +485,7 @@ mod tests {
 
     #[test]
     fn retry_button_does_not_inline_paths_into_the_attribute() {
-        let html = include_str!("../frontend/index.html");
+        let html = include_str!("../frontend/main.js");
         assert!(!html.contains("onclick=\"retryItem("));
     }
 
@@ -504,7 +504,7 @@ mod tests {
 
     #[test]
     fn copy_cli_uses_real_flags_and_keeps_filters_and_compare_options() {
-        let html = include_str!("../frontend/index.html");
+        let html = include_str!("../frontend/main.js");
         let args = include_str!("../../cli/src/args.rs");
         let start = html.find("window.generateCli").unwrap();
         let body = &html[start..start + html[start..].find("loadProfiles();").unwrap()];
@@ -642,6 +642,18 @@ mod tests {
         assert!(retry_item_inner(2, &state).is_err(), "unknown row");
         retry_item_inner(1, &state).unwrap();
         assert_eq!(std::fs::read_to_string(dst).unwrap(), "a");
+    }
+
+    #[test]
+    fn page_has_no_inline_script() {
+        let html = include_str!("../frontend/index.html");
+        for handler in ["onclick=", "oninput=", "onchange="] {
+            assert!(!html.contains(handler), "inline {handler}");
+        }
+        assert!(!html.contains("<script>"), "inline script block");
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert!(conf["app"]["security"]["csp"].is_string(), "no CSP");
     }
 
     #[test]
