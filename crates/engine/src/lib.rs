@@ -13,6 +13,7 @@
 pub mod compare;
 pub mod engine;
 pub mod filter;
+mod joblog;
 mod lock;
 mod paths;
 pub mod progress;

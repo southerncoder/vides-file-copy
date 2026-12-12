@@ -116,8 +116,12 @@ pub(crate) fn write_temp(
     // Read-only and friends would stop the file from being opened below.
     set_attributes(temp, FILE_ATTRIBUTE_NORMAL.0).map_err(failed)?;
     let file = fs::File::options().write(true).open(temp).map_err(failed)?;
-    if !options.copy_timestamps {
-        file.set_modified(SystemTime::now()).map_err(failed)?;
+    let modified = match options.set_date {
+        Some(seconds) => Some(crate::copy::unix_time(seconds)),
+        None => (!options.copy_timestamps).then(SystemTime::now),
+    };
+    if let Some(modified) = modified {
+        file.set_modified(modified).map_err(failed)?;
     }
     file.sync_all().map_err(failed)?;
     let bytes = file.metadata().map_err(failed)?.len();

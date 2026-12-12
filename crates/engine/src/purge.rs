@@ -21,6 +21,7 @@ pub(crate) struct PurgeOutcome {
     pub failed: u64,
     /// Number of files left alone because removing them looked like a mistake.
     pub refused: Option<u64>,
+    pub paths: Vec<PathBuf>,
 }
 
 /// Files under the destination that no source accounts for, and how many it
@@ -88,9 +89,14 @@ pub(crate) fn purge_orphans(
     expected: &HashSet<PathBuf>,
     protected: &HashSet<PathBuf>,
     config: &JobConfig,
+    log_file: Option<&Path>,
 ) -> PurgeOutcome {
     let policy = &config.purge;
-    let (found, kept) = candidates(config, expected, protected);
+    let (mut found, kept) = candidates(config, expected, protected);
+    // The job's own log may live in the destination.
+    if let Some(log) = log_file {
+        found.retain(|path| !same_file::is_same_file(path, log).unwrap_or(false));
+    }
     let mut outcome = PurgeOutcome::default();
     let count = found.len() as u64;
 
@@ -129,6 +135,7 @@ pub(crate) fn purge_orphans(
             Ok(()) => {
                 info!(path = %path.display(), "purged");
                 outcome.purged += 1;
+                outcome.paths.push(path);
             }
             Err(e) => {
                 warn!(path = %path.display(), error = %e, "purge failed");

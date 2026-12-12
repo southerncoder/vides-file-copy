@@ -12,6 +12,7 @@ use tracing::{error, info, warn};
 
 use videcopy_domain::JobControl;
 use videcopy_domain::config::JobConfig;
+use videcopy_domain::validate::validate;
 use videcopy_domain::policy::{CollisionPolicy, VerifyPolicy};
 use videcopy_fs_adapter::adapter::{CopyOptions, FilesystemAdapter, LocalAdapter};
 use videcopy_fs_adapter::FsError;
@@ -22,6 +23,7 @@ use videcopy_verify_log::verify::{verify_files, VerifyItem, VerifyResult};
 use crate::compare::should_copy;
 use crate::filter::{should_include_dir, should_include_file};
 use crate::paths::{ensure_no_overlap, path_key, renamed_destination};
+use crate::joblog::JobLog;
 use crate::lock::DestinationLock;
 use crate::progress::{CopyOutcome, JobProgress};
 use crate::purge::{PurgeOutcome, purge_orphans};
@@ -107,6 +109,10 @@ impl CopyEngine {
     pub fn run(&self) -> Result<EngineResult> {
         let config = &self.config;
 
+        for warning in validate(config).map_err(anyhow::Error::msg)? {
+            warn!("{warning}");
+        }
+
         // Pre-copy hook.
         if let Some(hook) = &config.scheduling.pre_copy_command {
             run_hook(&hook.executable, &hook.args, config)?;
@@ -139,13 +145,15 @@ impl CopyEngine {
             false => Some(DestinationLock::acquire(&config.destination)?),
         };
 
+        let log = JobLog::open(config)?.map(Arc::new);
+
         // /PRP — preprocess: walk sources first to compute accurate totals.
         if config.copy_mode.preprocess {
             self.run_preprocess();
         }
 
         // Stage 1: walk + Stage 2: copy (pipelined via bounded channel).
-        let result = self.run_pipeline()?;
+        let result = self.run_pipeline(log)?;
 
         // Post-copy hook.
         if let Some(hook) = &config.scheduling.post_copy_command {
@@ -202,7 +210,7 @@ impl CopyEngine {
         );
     }
 
-    fn run_pipeline(&self) -> Result<EngineResult> {
+    fn run_pipeline(&self, log: Option<Arc<JobLog>>) -> Result<EngineResult> {
         let config = Arc::clone(&self.config);
         let adapter = Arc::clone(&self.adapter);
         let progress = Arc::clone(&self.progress);
@@ -260,6 +268,7 @@ impl CopyEngine {
         let expected_for_router = Arc::clone(&expected_dsts);
         let control_for_router = Arc::clone(&control);
 
+        let log_for_router = log.clone();
         let router_handle = thread::spawn(move || {
             let filter = &config_for_router.filter;
             // Counterparts of filtered-out folders, which purge must not enter.
@@ -321,6 +330,9 @@ impl CopyEngine {
                     warn!(path = %entry.path.display(), "link skipped");
                     progress_for_router.files_skipped.fetch_add(1, Ordering::Relaxed);
                     record(&progress_for_router, &entry.path, 0, CopyOutcome::Skipped);
+                    if let Some(log) = &log_for_router {
+                        log.file("skipped", &entry.path, None, 0);
+                    }
                     continue;
                 }
 
@@ -420,6 +432,7 @@ impl CopyEngine {
             let control = Arc::clone(&control);
             let fatal_codes = config.error.fatal_error_codes.clone();
 
+            let log = log.clone();
             worker_handles.push(thread::spawn(move || -> Vec<CopiedPair> {
                 let mut copied_pairs: Vec<CopiedPair> = Vec::new();
                 for item in &rx {
@@ -444,6 +457,9 @@ impl CopyEngine {
                             .map(|n| n.to_string_lossy().into_owned())
                             .unwrap_or_default();
                         progress.push_completed(name, item.size, crate::progress::CopyOutcome::Skipped, None, None);
+                        if let Some(log) = &log {
+                            log.file("skipped", &item.src, Some(&item.dst), item.size);
+                        }
                         continue;
                     }
 
@@ -495,6 +511,14 @@ impl CopyEngine {
                         )
                     };
                     progress.push_completed(name, item.size, outcome, src_path, dst_path);
+                    if let Some(log) = &log {
+                        let event = match (dry_run, ok) {
+                            (true, _) => "skipped",
+                            (false, true) => "copied",
+                            (false, false) => "failed",
+                        };
+                        log.file(event, &item.src, Some(&item.dst), item.size);
+                    }
 
                     if ok && need_verify {
                         copied_pairs.push(CopiedPair {
@@ -559,7 +583,17 @@ impl CopyEngine {
                         && !self.control.is_cancelled() =>
                 {
                     let expected = expected_dsts.lock().unwrap();
-                    purged = purge_orphans(&expected, protected, &config);
+                    purged = purge_orphans(
+                        &expected,
+                        protected,
+                        &config,
+                        log.as_deref().map(|l| l.path.as_path()),
+                    );
+                    if let Some(log) = &log {
+                        for path in &purged.paths {
+                            log.file("purged", path, None, 0);
+                        }
+                    }
                     progress.files_failed.fetch_add(purged.failed, Ordering::Relaxed);
                 }
                 _ => warn!("purge skipped: the job did not finish cleanly"),
@@ -638,6 +672,17 @@ impl CopyEngine {
             cancelled: self.control.is_cancelled(),
         };
 
+        if let Some(log) = &log {
+            log.summary(format!(
+                "copied={} skipped={} failed={} purged={} bytes={}",
+                result.files_copied,
+                result.files_skipped,
+                result.files_failed,
+                result.files_purged,
+                result.bytes_copied,
+            ));
+        }
+
         info!(
             files_copied = result.files_copied,
             files_purged = result.files_purged,
@@ -700,6 +745,11 @@ fn build_copy_options(config: &JobConfig) -> CopyOptions {
         progress_counter: None, // set per-item in the worker loop
         on_block: None,
         control: None, // set per-item in the worker loop
+        set_date: config.metadata.set_date,
+        security: config
+            .metadata
+            .copy_security
+            .then(|| config.metadata.security_fields.clone()),
     }
 }
 

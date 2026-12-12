@@ -7,6 +7,7 @@ pub mod config;
 pub mod control;
 pub mod error;
 pub mod policy;
+pub mod validate;
 
 pub use config::{JobConfig, JobConfigBuilder};
 pub use control::JobControl;

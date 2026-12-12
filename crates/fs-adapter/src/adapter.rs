@@ -9,7 +9,7 @@ use tracing::warn;
 
 use videcopy_domain::JobControl;
 use videcopy_domain::config::JobConfig;
-use videcopy_domain::policy::AttributeMutation;
+use videcopy_domain::policy::{AttributeMutation, SecurityCopyFields};
 
 use crate::error::FsError;
 use crate::walk::WalkEntry;
@@ -76,6 +76,10 @@ pub struct CopyOptions {
     pub on_block: Option<BlockHook>,
     /// Checked between blocks so cancel and pause apply mid-file.
     pub control: Option<Arc<JobControl>>,
+    /// Modification time to give the copy instead, in Unix seconds.
+    pub set_date: Option<i64>,
+    /// Owner, group and access lists to take from the source (Windows).
+    pub security: Option<SecurityCopyFields>,
 }
 
 /// Trait representing all filesystem operations needed by the engine.
@@ -271,6 +275,7 @@ pub(crate) fn apply_attribute_mutation(dst: &Path, mutation: &AttributeMutation)
 
 /// Copy file timestamps from src to dst.
 /// On Windows this is fully supported; on POSIX, only mtime is reliably settable.
+#[cfg(not(windows))]
 pub(crate) fn copy_timestamps(src: &Path, dst: &Path) -> io::Result<()> {
     #[cfg(windows)]
     {

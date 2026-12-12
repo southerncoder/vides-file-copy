@@ -10,7 +10,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use tracing::{debug, warn};
 
-use crate::adapter::{CopyOptions, apply_attribute_mutation, copy_timestamps};
+use crate::adapter::{CopyOptions, apply_attribute_mutation};
+#[cfg(not(windows))]
+use crate::adapter::copy_timestamps;
 use crate::error::FsError;
 
 /// Prefix of the temporary files; a crash can leave one behind.
@@ -92,10 +94,23 @@ pub fn copy_atomic(src: &Path, dst: &Path, options: &CopyOptions) -> Result<u64,
     #[cfg(unix)]
     copy_unix_metadata(src, &temp.path).map_err(|e| FsError::io(dst.display(), e))?;
 
+    // The native Windows copy already carries the source's times.
+    #[cfg(not(windows))]
     if options.copy_timestamps
         && let Err(e) = copy_timestamps(src, &temp.path)
     {
         warn!(src = %src.display(), error = %e, "timestamp copy failed");
+    }
+    #[cfg(not(windows))]
+    if let Some(seconds) = options.set_date {
+        fs::File::open(&temp.path)
+            .and_then(|f| f.set_modified(unix_time(seconds)))
+            .map_err(|e| FsError::io(dst.display(), e))?;
+    }
+    #[cfg(windows)]
+    if let Some(fields) = &options.security {
+        crate::security::copy_security(src, &temp.path, fields)
+            .map_err(|e| FsError::io(dst.display(), e))?;
     }
     apply_attribute_mutation(&temp.path, &options.attribute_mutation);
 
@@ -143,6 +158,14 @@ fn copy_unix_metadata(src: &Path, temp: &Path) -> io::Result<()> {
         }
     }
     fs::set_permissions(temp, fs::metadata(src)?.permissions())
+}
+
+pub(crate) fn unix_time(seconds: i64) -> std::time::SystemTime {
+    let offset = std::time::Duration::from_secs(seconds.unsigned_abs());
+    match seconds >= 0 {
+        true => std::time::UNIX_EPOCH + offset,
+        false => std::time::UNIX_EPOCH - offset,
+    }
 }
 
 /// Size and modification time, enough to notice a file being rewritten.
