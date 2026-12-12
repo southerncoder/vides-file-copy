@@ -4688,6 +4688,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
+ "same-file",
  "tempfile",
  "tracing",
  "videcopy-domain",

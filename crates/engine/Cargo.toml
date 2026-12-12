@@ -12,6 +12,7 @@ videcopy-verify-log = { path = "../verify-log" }
 crossbeam-channel = { workspace = true }
 tracing = { workspace = true }
 anyhow = { workspace = true }
+same-file = "1"
 
 [dev-dependencies]
 videcopy-fs-adapter = { path = "../fs-adapter" }

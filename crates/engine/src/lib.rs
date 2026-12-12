@@ -13,6 +13,7 @@
 pub mod compare;
 pub mod engine;
 pub mod filter;
+mod lock;
 mod paths;
 pub mod progress;
 mod purge;

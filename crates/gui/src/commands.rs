@@ -23,6 +23,8 @@ pub struct JobHandle {
     pub error: Arc<Mutex<Option<String>>>,
     /// The engine's own control — cancels and pauses the job.
     pub control: Arc<JobControl>,
+    /// The job's thread; the next job joins it before starting.
+    pub thread: Option<thread::JoinHandle<()>>,
 }
 
 /// App-level state: at most one job running at a time.
@@ -102,36 +104,39 @@ pub(crate) fn start_job_inner(config_json: &str, state: &JobState) -> Result<(),
     let progress = engine.progress();
     let control = engine.control();
 
-    // Cancel previous job if any.
-    {
-        let mut lock = state.0.lock().unwrap();
-        if let Some(prev) = lock.take() {
-            prev.control.cancel();
-        }
-        *lock = Some(JobHandle {
-            progress:    Arc::clone(&progress),
-            finished:    Arc::clone(&finished),
-            error:       Arc::clone(&error),
-            control:     Arc::clone(&control),
-        });
-    }
+    // Cancel the previous job; the new thread waits for it to stop first.
+    let mut lock = state.0.lock().unwrap();
+    let previous = lock.take().and_then(|previous| {
+        previous.control.cancel();
+        previous.thread
+    });
 
     let finished2 = Arc::clone(&finished);
     let error2    = Arc::clone(&error);
 
-    thread::spawn(move || match engine.run() {
-        Ok(result) => {
-            if let Some(n) = result.purge_refused {
-                *error2.lock().unwrap() = Some(format!(
-                    "purge refused: it would remove {n} files, too much of the destination"
-                ));
+    let thread = thread::spawn(move || {
+        if let Some(previous) = previous {
+            let _ = previous.join();
+        }
+        match engine.run() {
+            Ok(result) => {
+                if let Some(n) = result.purge_refused {
+                    *error2.lock().unwrap() = Some(format!(
+                        "purge refused: it would remove {n} files, too much of the destination"
+                    ));
+                }
             }
-            finished2.store(true, Relaxed);
+            Err(e) => *error2.lock().unwrap() = Some(e.to_string()),
         }
-        Err(e) => {
-            *error2.lock().unwrap() = Some(e.to_string());
-            finished2.store(true, Relaxed);
-        }
+        finished2.store(true, Relaxed);
+    });
+
+    *lock = Some(JobHandle {
+        progress:    Arc::clone(&progress),
+        finished:    Arc::clone(&finished),
+        error:       Arc::clone(&error),
+        control:     Arc::clone(&control),
+        thread:      Some(thread),
     });
 
     Ok(())
@@ -482,6 +487,37 @@ mod tests {
         json.as_object_mut().unwrap().remove("cancellation");
 
         start_job_inner(&json.to_string(), &JobState::default()).unwrap();
+    }
+
+    #[test]
+    fn starting_a_job_waits_for_the_previous_one() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let stopped = Arc::new(AtomicBool::new(false));
+        let marker = Arc::clone(&stopped);
+        let state = JobState::default();
+        *state.0.lock().unwrap() = Some(JobHandle {
+            progress: videcopy_engine::JobProgress::new(),
+            finished: Arc::default(),
+            error: Arc::default(),
+            control: Arc::default(),
+            thread: Some(std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                marker.store(true, Ordering::SeqCst);
+            })),
+        });
+        let config = videcopy_domain::config::JobConfigBuilder::new()
+            .source("no_such_source")
+            .destination("no_such_destination")
+            .dry_run(true)
+            .build()
+            .unwrap();
+
+        start_job_inner(&serde_json::to_string(&config).unwrap(), &state).unwrap();
+        while !get_progress_inner(&state).finished {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+
+        assert!(stopped.load(Ordering::SeqCst), "new job overtook the old one");
     }
 
     #[test]

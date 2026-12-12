@@ -22,6 +22,7 @@ use videcopy_verify_log::verify::{verify_files, VerifyItem, VerifyResult};
 use crate::compare::should_copy;
 use crate::filter::{should_include_dir, should_include_file};
 use crate::paths::{ensure_no_overlap, path_key, renamed_destination};
+use crate::lock::DestinationLock;
 use crate::progress::{CopyOutcome, JobProgress};
 use crate::purge::{PurgeOutcome, purge_orphans};
 use crate::work::WorkItem;
@@ -131,6 +132,12 @@ impl CopyEngine {
 
         // Copying a tree into itself truncates files and lets purge eat sources.
         ensure_no_overlap(config)?;
+
+        // Held until the job ends. A dry run writes nothing, not even this.
+        let _lock = match config.dry_run {
+            true => None,
+            false => Some(DestinationLock::acquire(&config.destination)?),
+        };
 
         // /PRP — preprocess: walk sources first to compute accurate totals.
         if config.copy_mode.preprocess {
