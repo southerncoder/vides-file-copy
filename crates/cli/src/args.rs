@@ -46,6 +46,10 @@ pub struct Cli {
           value_parser = clap::value_parser!(u8).range(0..=100))]
     pub max_purge_percent: u8,
 
+    /// Modification times this many seconds apart count as the same.
+    #[arg(long = "ts-tolerance", default_value_t = 2)]
+    pub ts_tolerance: u32,
+
     /// /V — verify all copied files against source after copy.
     /// Windows may answer from its file cache rather than re-reading the disk.
     #[arg(long = "verify")]
@@ -643,6 +647,7 @@ impl Cli {
             .collision(self.collision)
             .cancellation(CancellationPolicy { cleanup: self.cancel_cleanup })
             .compare(ComparePolicy {
+                timestamp_tolerance_secs: self.ts_tolerance,
                 size: if self.copy_if_size_same {
                     SizePredicate::SkipIfSame
                 } else if self.copy_if_size_diff {

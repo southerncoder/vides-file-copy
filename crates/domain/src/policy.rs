@@ -99,6 +99,14 @@ pub struct ComparePolicy {
     pub exists: bool,
     /// /O, /ALWS — force overwrite of read-only destination
     pub force_overwrite_readonly: bool,
+    /// Modification times this many seconds apart count as the same; FAT and
+    /// some network shares only keep two-second precision.
+    #[serde(default = "default_tolerance")]
+    pub timestamp_tolerance_secs: u32,
+}
+
+fn default_tolerance() -> u32 {
+    2
 }
 
 impl Default for ComparePolicy {
@@ -113,6 +121,7 @@ impl Default for ComparePolicy {
             not_exists: false,
             exists: false,
             force_overwrite_readonly: false,
+            timestamp_tolerance_secs: default_tolerance(),
         }
     }
 }

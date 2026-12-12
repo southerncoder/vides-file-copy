@@ -114,28 +114,52 @@ fn long_paths_copy() {
     assert_eq!(fs::read_to_string(&dst).unwrap(), "new");
 }
 
-#[test]
-fn a_source_that_changes_during_copy_is_an_error() {
+/// Append to `path` once from inside a copy; reports whether the OS allowed it.
+fn append_mid_copy(path: &Path) -> (CopyOptions, Arc<std::sync::Mutex<Option<bool>>>) {
     use std::io::Write;
+    let allowed = Arc::new(std::sync::Mutex::new(None));
+    let (seen, path) = (Arc::clone(&allowed), path.to_path_buf());
+    let hook = videcopy_fs_adapter::BlockHook::new(move || {
+        seen.lock().unwrap().get_or_insert_with(|| {
+            fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .and_then(|mut f| f.write_all(b"def"))
+                .is_ok()
+        });
+    });
+    (CopyOptions { on_block: Some(hook), ..chunked() }, allowed)
+}
+
+#[test]
+fn a_source_cannot_change_unnoticed_during_a_copy() {
     let tmp = tempfile::tempdir().unwrap();
     let (src, dst) = (tmp.path().join("src.txt"), tmp.path().join("dst.txt"));
     fs::write(&src, "abc").unwrap();
 
-    let appender = src.clone();
-    let options = CopyOptions {
-        on_block: Some(videcopy_fs_adapter::BlockHook::new(move || {
-            let mut f = fs::OpenOptions::new().append(true).open(&appender).unwrap();
-            // Only once, or the copy would never reach end of file.
-            if f.metadata().unwrap().len() < 6 {
-                f.write_all(b"def").unwrap();
-            }
-        })),
-        ..chunked()
-    };
+    let (options, allowed) = append_mid_copy(&src);
     let result = adapter().copy_file(&src, &dst, &options);
 
-    assert!(matches!(result, Err(videcopy_fs_adapter::FsError::SourceChanged { .. })), "{result:?}");
-    assert!(!dst.exists());
+    // Windows keeps writers out while copying; elsewhere the change is detected.
+    if cfg!(windows) {
+        assert_eq!(*allowed.lock().unwrap(), Some(false));
+        assert_eq!(fs::read_to_string(&dst).unwrap(), "abc");
+    } else {
+        assert!(matches!(result, Err(videcopy_fs_adapter::FsError::SourceChanged { .. })));
+        assert!(!dst.exists());
+    }
+}
+
+#[test]
+fn a_file_another_program_has_open_for_writing_still_copies() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, dst) = (tmp.path().join("src.log"), tmp.path().join("dst.log"));
+    fs::write(&src, "line\n").unwrap();
+    let _writer = fs::OpenOptions::new().append(true).open(&src).unwrap();
+
+    adapter().copy_file(&src, &dst, &chunked()).unwrap();
+
+    assert_eq!(fs::read_to_string(&dst).unwrap(), "line\n");
 }
 
 #[test]
@@ -155,4 +179,36 @@ fn cancel_interrupts_a_large_file() {
 
     assert!(matches!(result, Err(videcopy_fs_adapter::FsError::Cancelled)), "{result:?}");
     assert!(!dst.exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn alternate_data_streams_are_copied() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, dst) = (tmp.path().join("src.txt"), tmp.path().join("dst.txt"));
+    fs::write(&src, "main").unwrap();
+    fs::write(format!("{}:meta", src.display()), "side").unwrap();
+
+    adapter().copy_file(&src, &dst, &chunked()).unwrap();
+
+    assert_eq!(fs::read_to_string(format!("{}:meta", dst.display())).unwrap(), "side");
+}
+
+#[test]
+fn source_times_and_attributes_are_not_carried_over_unasked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, dst) = (tmp.path().join("src.txt"), tmp.path().join("dst.txt"));
+    fs::write(&src, "x").unwrap();
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+    fs::File::options().write(true).open(&src).unwrap().set_modified(old).unwrap();
+    let mut perms = fs::metadata(&src).unwrap().permissions();
+    perms.set_readonly(true);
+    fs::set_permissions(&src, perms).unwrap();
+
+    adapter().copy_file(&src, &dst, &chunked()).unwrap();
+
+    let meta = fs::metadata(&dst).unwrap();
+    assert!(meta.modified().unwrap() > old + std::time::Duration::from_secs(60));
+    #[cfg(windows)]
+    assert!(!meta.permissions().readonly());
 }

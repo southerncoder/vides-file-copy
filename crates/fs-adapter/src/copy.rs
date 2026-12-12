@@ -2,7 +2,9 @@
 //! a destination is always either the old file or the complete new one.
 
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io;
+#[cfg(not(windows))]
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -79,6 +81,9 @@ pub fn copy_atomic(src: &Path, dst: &Path, options: &CopyOptions) -> Result<u64,
 
     let mut temp = Temp { path: temp_path(dir), keep: false };
     let before = stamp(src);
+    #[cfg(windows)]
+    let bytes = crate::windows_copy::write_temp(src, dst, &temp.path, options)?;
+    #[cfg(not(windows))]
     let bytes = write_temp(src, dst, &temp.path, options)?;
     if stamp(src) != before {
         return Err(FsError::SourceChanged { path: src.display().to_string() });
@@ -146,6 +151,7 @@ pub fn stamp(path: &Path) -> Option<(u64, std::time::SystemTime)> {
     Some((meta.len(), meta.modified().ok()?))
 }
 
+#[cfg(not(windows))]
 /// Stream `src` into `temp` and flush it to disk. Errors name `dst`, not the
 /// temporary file.
 fn write_temp(src: &Path, dst: &Path, temp: &Path, options: &CopyOptions) -> Result<u64, FsError> {

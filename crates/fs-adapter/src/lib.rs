@@ -8,6 +8,8 @@ pub mod adapter;
 pub mod copy;
 pub mod error;
 pub mod walk;
+#[cfg(windows)]
+mod windows_copy;
 
 pub use adapter::{BlockHook, CopyOptions, FilesystemAdapter, LocalAdapter};
 pub use error::FsError;

@@ -61,13 +61,15 @@ pub fn should_copy(src: &WalkEntry, dst_path: &Path, compare: &ComparePolicy) ->
     if let Some(ts_pred) = &compare.timestamp {
         let src_ts = src_timestamp(src, compare);
         let dst_ts = dst_timestamp(&dst_meta, compare);
+        let tolerance = i64::from(compare.timestamp_tolerance_secs);
+        let same = src_ts.saturating_sub(dst_ts).saturating_abs() <= tolerance;
         let ts_condition = match ts_pred {
             // CHM: "Copy if it is same."
-            TimestampPredicate::SkipIfSame => src_ts == dst_ts,
+            TimestampPredicate::SkipIfSame => same,
             // CHM: "Copy if it is different."
-            TimestampPredicate::SkipIfDifferent => src_ts != dst_ts,
+            TimestampPredicate::SkipIfDifferent => !same,
             // CHM: "Copy if it is earlier than source." (i.e., src is newer)
-            TimestampPredicate::SourceNewer => src_ts > dst_ts,
+            TimestampPredicate::SourceNewer => !same && src_ts > dst_ts,
         };
         should |= ts_condition;
     }
@@ -385,5 +387,32 @@ mod tests {
                 assert_eq!(result, row.expect_copy, "FAIL: {}", row.label);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tolerance_tests {
+    use super::*;
+    use videcopy_domain::policy::{ComparePolicy, TimestampPredicate};
+
+    #[test]
+    fn times_within_tolerance_are_the_same() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let now = dst_timestamp(&file.as_file().metadata().unwrap(), &ComparePolicy::default());
+        let entry = |modified_secs| WalkEntry {
+            path: "src".into(),
+            is_dir: false,
+            is_symlink: false,
+            size: 0,
+            modified_secs,
+            file_attributes: 0,
+        };
+        let if_different = ComparePolicy {
+            timestamp: Some(TimestampPredicate::SkipIfDifferent),
+            ..Default::default()
+        };
+
+        assert!(!should_copy(&entry(now + 1), file.path(), &if_different));
+        assert!(should_copy(&entry(now + 3), file.path(), &if_different));
     }
 }
