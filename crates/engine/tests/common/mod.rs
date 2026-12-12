@@ -39,6 +39,8 @@ pub fn purge() -> CopyMode {
 pub enum Fault {
     FailCopy(&'static str),
     PanicCopy(&'static str),
+    /// An error worth retrying.
+    Transient(&'static str),
     /// Report success after writing the wrong bytes.
     Corrupt(&'static str),
 }
@@ -56,6 +58,10 @@ impl FilesystemAdapter for FaultAdapter {
                 Err(FsError::io(dst.display(), std::io::Error::other("injected")))
             }
             Fault::PanicCopy(n) if name == n => panic!("injected panic"),
+            Fault::Transient(n) if name == n => {
+                let busy = std::io::Error::from(std::io::ErrorKind::WouldBlock);
+                Err(FsError::io(dst.display(), busy))
+            }
             Fault::Corrupt(n) if name == n => {
                 let len = fs::metadata(src).unwrap().len() as usize;
                 fs::create_dir_all(dst.parent().unwrap()).unwrap();

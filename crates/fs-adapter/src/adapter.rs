@@ -7,6 +7,7 @@ use std::sync::Arc;
 use crossbeam_channel::Sender;
 use tracing::warn;
 
+use videcopy_domain::JobControl;
 use videcopy_domain::config::JobConfig;
 use videcopy_domain::policy::AttributeMutation;
 
@@ -73,6 +74,8 @@ pub struct CopyOptions {
     /// in-flight progress rather than only the final total.
     pub progress_counter: Option<Arc<AtomicU64>>,
     pub on_block: Option<BlockHook>,
+    /// Checked between blocks so cancel and pause apply mid-file.
+    pub control: Option<Arc<JobControl>>,
 }
 
 /// Trait representing all filesystem operations needed by the engine.

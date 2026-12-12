@@ -127,6 +127,9 @@ fn write_temp(src: &Path, dst: &Path, temp: &Path, options: &CopyOptions) -> Res
     let mut buf = vec![0u8; block];
     let mut total = 0u64;
     loop {
+        if options.control.as_deref().is_some_and(|c| !c.checkpoint()) {
+            return Err(FsError::Cancelled);
+        }
         let n = input.read(&mut buf).map_err(|e| FsError::io(src.display(), e))?;
         if n == 0 {
             break;

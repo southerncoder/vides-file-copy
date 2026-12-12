@@ -4,6 +4,9 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum FsError {
+    #[error("cancelled")]
+    Cancelled,
+
     #[error("source changed while being copied: {path}")]
     SourceChanged { path: String },
 

@@ -1,7 +1,7 @@
 ﻿use std::panic::{self, AssertUnwindSafe};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -10,6 +10,7 @@ use anyhow::{Context, Result};
 use crossbeam_channel::{bounded, Receiver};
 use tracing::{error, info, warn};
 
+use videcopy_domain::JobControl;
 use videcopy_domain::config::JobConfig;
 use videcopy_domain::policy::{CollisionPolicy, VerifyPolicy};
 use videcopy_fs_adapter::adapter::{CopyOptions, FilesystemAdapter, LocalAdapter};
@@ -36,12 +37,14 @@ pub struct EngineResult {
     pub files_purged: u64,
     /// Files purge declined to remove; see `PurgePolicy::max_percent`.
     pub purge_refused: Option<u64>,
+    pub cancelled: bool,
 }
 
 impl EngineResult {
     /// Every file copied and, if a verify pass ran, every copy checked out.
     pub fn is_success(&self) -> bool {
         self.files_failed == 0
+            && !self.cancelled
             && self.purge_refused.is_none()
             && self.verify.as_ref().is_none_or(|v| v.files_failed == 0)
     }
@@ -52,8 +55,7 @@ pub struct CopyEngine {
     config: Arc<JobConfig>,
     adapter: Arc<dyn FilesystemAdapter>,
     progress: Arc<JobProgress>,
-    cancelled: Arc<AtomicBool>,
-    paused: Arc<AtomicBool>,
+    control: Arc<JobControl>,
 }
 
 impl CopyEngine {
@@ -69,8 +71,7 @@ impl CopyEngine {
             config,
             adapter,
             progress,
-            cancelled: Arc::new(AtomicBool::new(false)),
-            paused: Arc::new(AtomicBool::new(false)),
+            control: Arc::default(),
         }
     }
 
@@ -79,30 +80,25 @@ impl CopyEngine {
         Arc::clone(&self.progress)
     }
 
-    /// Return the cancellation flag.  Set it to `true` to cancel the job.
-    pub fn cancel_flag(&self) -> Arc<AtomicBool> {
-        Arc::clone(&self.cancelled)
-    }
-
-    /// Return the pause flag.  Set it to `true` to pause; `false` to resume.
-    pub fn pause_flag(&self) -> Arc<AtomicBool> {
-        Arc::clone(&self.paused)
+    /// Shared handle for cancelling and pausing from another thread.
+    pub fn control(&self) -> Arc<JobControl> {
+        Arc::clone(&self.control)
     }
 
     /// Cancel the running job cooperatively.
     pub fn cancel(&self) {
-        self.cancelled.store(true, Ordering::Relaxed);
+        self.control.cancel();
     }
 
-    /// Pause the running job (workers drain their current file and wait).
+    /// Pause the running job.
     pub fn pause(&self) {
-        self.paused.store(true, Ordering::Relaxed);
+        self.control.pause();
         self.progress.is_paused.store(true, Ordering::Relaxed);
     }
 
     /// Resume a paused job.
     pub fn resume(&self) {
-        self.paused.store(false, Ordering::Relaxed);
+        self.control.resume();
         self.progress.is_paused.store(false, Ordering::Relaxed);
     }
 
@@ -124,13 +120,13 @@ impl CopyEngine {
             if start_after > now {
                 let wait = Duration::from_secs((start_after - now) as u64);
                 info!(seconds = wait.as_secs(), "delayed start: waiting");
-                thread::sleep(wait);
+                self.control.sleep(wait);
             }
         }
 
         // Wait for source availability.
         if config.scheduling.wait_for_source {
-            wait_for_sources(&config.sources)?;
+            wait_for_sources(&config.sources, &self.control)?;
         }
 
         // Copying a tree into itself truncates files and lets purge eat sources.
@@ -175,7 +171,7 @@ impl CopyEngine {
             });
 
             for entry in &rx {
-                if self.cancelled.load(Relaxed) {
+                if !self.control.checkpoint() {
                     break;
                 }
                 if entry.is_dir {
@@ -203,8 +199,7 @@ impl CopyEngine {
         let config = Arc::clone(&self.config);
         let adapter = Arc::clone(&self.adapter);
         let progress = Arc::clone(&self.progress);
-        let cancelled = Arc::clone(&self.cancelled);
-        let paused = Arc::clone(&self.paused);
+        let control = Arc::clone(&self.control);
 
         let channel_depth = config.concurrency.search_cache_depth;
         let (work_tx, work_rx) = bounded::<WorkItem>(channel_depth);
@@ -224,11 +219,14 @@ impl CopyEngine {
 
         let walk_handle = thread::spawn({
             let walk_tx = walk_tx.clone();
+            let control_for_walk = Arc::clone(&control);
             let adapter = Arc::clone(&adapter_for_walk);
             // Returns `false` if any source could not be fully enumerated.
             move || {
                 let mut complete = true;
-                let descend = |dir: &WalkEntry| should_include_dir(dir, &config_for_walk.filter);
+                let descend = |dir: &WalkEntry| {
+                    control_for_walk.checkpoint() && should_include_dir(dir, &config_for_walk.filter)
+                };
                 for source in &sources {
                     let unreadable = adapter.walk(source, walk_tx.clone(), &descend).unwrap_or_else(|e| {
                         error!(source = %source.display(), error = %e, "walk error");
@@ -253,8 +251,7 @@ impl CopyEngine {
         let config_for_router = Arc::clone(&config);
         let progress_for_router = Arc::clone(&progress);
         let expected_for_router = Arc::clone(&expected_dsts);
-        let cancelled_for_router = Arc::clone(&cancelled);
-        let paused_for_router = Arc::clone(&paused);
+        let control_for_router = Arc::clone(&control);
 
         let router_handle = thread::spawn(move || {
             let filter = &config_for_router.filter;
@@ -271,13 +268,7 @@ impl CopyEngine {
             let mut deferred: Vec<Option<WorkItem>> = Vec::new();
 
             for entry in &walk_rx {
-                // Honour pause: spin until resumed or cancelled.
-                while paused_for_router.load(Ordering::Relaxed)
-                    && !cancelled_for_router.load(Ordering::Relaxed)
-                {
-                    thread::sleep(Duration::from_millis(50));
-                }
-                if cancelled_for_router.load(Ordering::Relaxed) {
+                if !control_for_router.checkpoint() {
                     break;
                 }
 
@@ -347,7 +338,7 @@ impl CopyEngine {
                                        "collision: aborting job");
                                 progress_for_router.files_failed.fetch_add(1, Ordering::Relaxed);
                                 record(&progress_for_router, &entry.path, entry.size, CopyOutcome::Failed);
-                                cancelled_for_router.store(true, Ordering::Relaxed);
+                                control_for_router.cancel();
                                 break;
                             }
                             CollisionPolicy::Rename => {
@@ -377,7 +368,7 @@ impl CopyEngine {
             }
 
             for item in deferred.into_iter().flatten() {
-                if cancelled_for_router.load(Ordering::Relaxed)
+                if control_for_router.is_cancelled()
                     || work_tx_clone.send(item).is_err()
                 {
                     break;
@@ -410,20 +401,13 @@ impl CopyEngine {
             let retry_count = config.error.retry_count;
             let retry_interval = config.error.retry_interval_secs;
             let compare = compare_policy.clone();
-            let cancelled = Arc::clone(&cancelled);
-            let paused = Arc::clone(&paused);
+            let control = Arc::clone(&control);
             let fatal_codes = config.error.fatal_error_codes.clone();
 
             worker_handles.push(thread::spawn(move || -> Vec<CopiedPair> {
                 let mut copied_pairs: Vec<CopiedPair> = Vec::new();
                 for item in &rx {
-                    // Honour pause: wait until resumed or cancelled.
-                    while paused.load(Ordering::Relaxed)
-                        && !cancelled.load(Ordering::Relaxed)
-                    {
-                        thread::sleep(Duration::from_millis(50));
-                    }
-                    if cancelled.load(Ordering::Relaxed) {
+                    if !control.checkpoint() {
                         break;
                     }
 
@@ -449,6 +433,7 @@ impl CopyEngine {
                     // Wire per-file progress counter into the copy options.
                     let mut item_opts = opts.clone();
                     item_opts.progress_counter = Some(Arc::clone(&item.bytes_written));
+                    item_opts.control = Some(Arc::clone(&control));
 
                     // Register this file as "active" in the queue.
                     progress.push_active(crate::progress::ActiveItem {
@@ -468,12 +453,16 @@ impl CopyEngine {
                         dry_run,
                         retry_count,
                         retry_interval,
-                        &cancelled,
+                        &control,
                         &fatal_codes,
                     );
 
                     // Remove from active queue and record in history.
                     progress.pop_active(worker_id, &item.src);
+                    // A file interrupted by cancel neither failed nor finished.
+                    if !ok && !dry_run && control.is_cancelled() {
+                        break;
+                    }
                     let name = item.src.file_name()
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_default();
@@ -529,7 +518,7 @@ impl CopyEngine {
         }
 
         // ── Cancellation cleanup (ENH-07) ─────────────────────────────────────
-        if self.cancelled.load(Ordering::Relaxed) {
+        if self.control.is_cancelled() {
             if matches!(config.cancellation.cleanup, videcopy_domain::CancelCleanup::Delete) {
                 // A destination whose source is gone is the only copy left.
                 for CopiedPair { dst, .. } in verify_pairs.iter().filter(|p| p.src.exists()) {
@@ -550,7 +539,7 @@ impl CopyEngine {
                 Ok(protected)
                     if walk_complete
                         && progress.files_failed.load(Ordering::Relaxed) == 0
-                        && !self.cancelled.load(Ordering::Relaxed) =>
+                        && !self.control.is_cancelled() =>
                 {
                     let expected = expected_dsts.lock().unwrap();
                     purged = purge_orphans(&expected, protected, &config);
@@ -629,6 +618,7 @@ impl CopyEngine {
             verify: verify_result,
             files_purged: purged.purged,
             purge_refused: purged.refused,
+            cancelled: self.control.is_cancelled(),
         };
 
         info!(
@@ -692,6 +682,7 @@ fn build_copy_options(config: &JobConfig) -> CopyOptions {
         block_size: config.concurrency.file_copy_block_size,
         progress_counter: None, // set per-item in the worker loop
         on_block: None,
+        control: None, // set per-item in the worker loop
     }
 }
 
@@ -708,7 +699,7 @@ fn copy_with_retry(
     dry_run: bool,
     retry_count: u32,
     retry_interval_secs: u32,
-    cancelled: &AtomicBool,
+    control: &JobControl,
     fatal_error_codes: &[i32],
 ) -> bool {
     use std::sync::atomic::Ordering;
@@ -741,6 +732,7 @@ fn copy_with_retry(
                 progress.bytes_copied.fetch_add(bytes, Ordering::Relaxed);
                 return true;
             }
+            Err(FsError::Cancelled) => return false,
             Err(e) if e.is_transient() && attempts < retry_count => {
                 attempts += 1;
                 warn!(
@@ -750,7 +742,9 @@ fn copy_with_retry(
                     error = %e,
                     "transient error; retrying"
                 );
-                thread::sleep(Duration::from_secs(retry_interval_secs as u64));
+                if !control.sleep(Duration::from_secs(retry_interval_secs as u64)) {
+                    return false;
+                }
             }
             Err(e) => {
                 error!(
@@ -767,7 +761,7 @@ fn copy_with_retry(
                             code,
                             "fatal error code encountered — cancelling job"
                         );
-                        cancelled.store(true, Ordering::Relaxed);
+                        control.cancel();
                     }
                 }
                 progress.files_failed.fetch_add(1, Ordering::Relaxed);
@@ -778,14 +772,16 @@ fn copy_with_retry(
 }
 
 /// Block until all source paths are accessible on the filesystem.
-fn wait_for_sources(sources: &[PathBuf]) -> Result<()> {
+fn wait_for_sources(sources: &[PathBuf], control: &JobControl) -> Result<()> {
     for source in sources {
         let mut attempts = 0usize;
         while !source.exists() {
             if attempts == 0 {
                 info!(path = %source.display(), "waiting for source to become available");
             }
-            thread::sleep(Duration::from_secs(5));
+            if !control.sleep(Duration::from_secs(5)) {
+                return Ok(());
+            }
             attempts += 1;
             if attempts > 360 {
                 // 30 minutes

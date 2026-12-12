@@ -12,6 +12,7 @@ fn result(files_failed: u64, verify_failed: Option<u64>) -> EngineResult {
         verify: verify_failed.map(|n| VerifyResult { files_failed: n, ..Default::default() }),
         files_purged: 0,
         purge_refused: None,
+        cancelled: false,
     }
 }
 

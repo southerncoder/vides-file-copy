@@ -2,7 +2,6 @@
 
 use std::fs;
 use std::path::Path;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
 
@@ -53,7 +52,7 @@ fn purge_is_skipped_when_the_job_is_cancelled() {
     write(dst.join("precious.txt"), "keep");
 
     let engine = engine(job(&[&src], &dst, purge()).build().unwrap());
-    engine.cancel_flag().store(true, Ordering::Relaxed);
+    engine.cancel();
     engine.run().unwrap();
 
     assert!(dst.join("precious.txt").exists());

@@ -4,10 +4,12 @@
 //! JobConfig is constructed via JobConfigBuilder and frozen at job start.
 
 pub mod config;
+pub mod control;
 pub mod error;
 pub mod policy;
 
 pub use config::{JobConfig, JobConfigBuilder};
+pub use control::JobControl;
 pub use error::{CopyError, DomainError, VerifyError};
 pub use policy::{
     CancelCleanup, CancellationPolicy, CollisionPolicy, ComparePolicy, ConcurrencyPolicy,

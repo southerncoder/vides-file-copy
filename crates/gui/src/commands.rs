@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use videcopy_domain::config::JobConfig;
+use videcopy_domain::JobControl;
 use videcopy_engine::{CopyEngine, CopyOutcome, JobProgress};
 
 // ── Shared state ──────────────────────────────────────────────────────────────
@@ -20,10 +21,8 @@ pub struct JobHandle {
     pub progress: Arc<JobProgress>,
     pub finished: Arc<std::sync::atomic::AtomicBool>,
     pub error: Arc<Mutex<Option<String>>>,
-    /// Flag sourced directly from the engine — setting it cancels the job.
-    pub cancel_flag: Arc<std::sync::atomic::AtomicBool>,
-    /// Flag sourced directly from the engine — setting it pauses the job.
-    pub pause_flag: Arc<std::sync::atomic::AtomicBool>,
+    /// The engine's own control — cancels and pauses the job.
+    pub control: Arc<JobControl>,
 }
 
 /// App-level state: at most one job running at a time.
@@ -101,22 +100,19 @@ pub(crate) fn start_job_inner(config_json: &str, state: &JobState) -> Result<(),
     let config = Arc::new(config);
     let engine = CopyEngine::new(Arc::clone(&config));
     let progress = engine.progress();
-    // Source control flags from the engine itself so the engine checks them.
-    let cancel_flag = engine.cancel_flag();
-    let pause_flag  = engine.pause_flag();
+    let control = engine.control();
 
     // Cancel previous job if any.
     {
         let mut lock = state.0.lock().unwrap();
         if let Some(prev) = lock.take() {
-            prev.cancel_flag.store(true, Relaxed);
+            prev.control.cancel();
         }
         *lock = Some(JobHandle {
             progress:    Arc::clone(&progress),
             finished:    Arc::clone(&finished),
             error:       Arc::clone(&error),
-            cancel_flag: Arc::clone(&cancel_flag),
-            pause_flag:  Arc::clone(&pause_flag),
+            control:     Arc::clone(&control),
         });
     }
 
@@ -180,8 +176,7 @@ pub(crate) fn get_progress_inner(state: &JobState) -> ProgressSnapshot {
 pub(crate) fn cancel_job_inner(state: &JobState) {
     let lock = state.0.lock().unwrap();
     if let Some(h) = lock.as_ref() {
-        h.cancel_flag
-            .store(true, std::sync::atomic::Ordering::Relaxed);
+        h.control.cancel();
     }
 }
 
@@ -190,7 +185,7 @@ pub(crate) fn pause_job_inner(state: &JobState) {
     use std::sync::atomic::Ordering::Relaxed;
     let lock = state.0.lock().unwrap();
     if let Some(h) = lock.as_ref() {
-        h.pause_flag.store(true, Relaxed);
+        h.control.pause();
         // Keep progress.is_paused in sync so the frontend snapshot is accurate.
         h.progress.is_paused.store(true, Relaxed);
     }
@@ -201,7 +196,7 @@ pub(crate) fn resume_job_inner(state: &JobState) {
     use std::sync::atomic::Ordering::Relaxed;
     let lock = state.0.lock().unwrap();
     if let Some(h) = lock.as_ref() {
-        h.pause_flag.store(false, Relaxed);
+        h.control.resume();
         h.progress.is_paused.store(false, Relaxed);
     }
 }
@@ -671,7 +666,7 @@ mod tests {
         let lock = state.0.lock().unwrap();
         if let Some(h) = lock.as_ref() {
             assert!(
-                h.cancel_flag.load(std::sync::atomic::Ordering::Relaxed),
+                h.control.is_cancelled(),
                 "cancel flag must be set after cancel_job_inner"
             );
         }
@@ -878,7 +873,7 @@ mod tests {
         {
             let lock = state.0.lock().unwrap();
             if let Some(h) = lock.as_ref() {
-                assert!(h.pause_flag.load(std::sync::atomic::Ordering::Relaxed),
+                assert!(h.control.is_paused(),
                     "pause flag must be set");
                 assert!(h.progress.paused(), "progress.paused() must be true");
             }
@@ -888,7 +883,7 @@ mod tests {
         {
             let lock = state.0.lock().unwrap();
             if let Some(h) = lock.as_ref() {
-                assert!(!h.pause_flag.load(std::sync::atomic::Ordering::Relaxed),
+                assert!(!h.control.is_paused(),
                     "pause flag must be cleared after resume");
                 assert!(!h.progress.paused(), "progress.paused() must be false after resume");
             }

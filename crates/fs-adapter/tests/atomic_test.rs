@@ -137,3 +137,22 @@ fn a_source_that_changes_during_copy_is_an_error() {
     assert!(matches!(result, Err(videcopy_fs_adapter::FsError::SourceChanged { .. })), "{result:?}");
     assert!(!dst.exists());
 }
+
+#[test]
+fn cancel_interrupts_a_large_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, dst) = (tmp.path().join("src.bin"), tmp.path().join("dst.bin"));
+    fs::write(&src, vec![7u8; 4 << 20]).unwrap();
+
+    let control = Arc::new(videcopy_domain::JobControl::default());
+    let canceller = Arc::clone(&control);
+    let options = CopyOptions {
+        on_block: Some(videcopy_fs_adapter::BlockHook::new(move || canceller.cancel())),
+        control: Some(control),
+        ..chunked()
+    };
+    let result = adapter().copy_file(&src, &dst, &options);
+
+    assert!(matches!(result, Err(videcopy_fs_adapter::FsError::Cancelled)), "{result:?}");
+    assert!(!dst.exists());
+}

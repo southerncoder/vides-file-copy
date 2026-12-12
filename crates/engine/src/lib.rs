@@ -4,11 +4,11 @@
 //! Stage 2 (Copy):   worker pool drains the channel and copies each file.
 //! Stage 3 (Verify): optional post-copy verification pass.
 //!
-//! Cancellation: set `engine.cancel_flag()` to `true`; workers exit after the
+//! Cancellation: set `engine.control().cancel()`; workers exit after the
 //! current file completes.
 //!
-//! Pause/resume: set `engine.pause_flag()` to `true` to pause; `false` to resume.
-//! Workers finish their current file then spin-wait until resumed or cancelled.
+//! Pause/resume: set `pause()` and `resume()` on the same handle.
+//! Workers finish their current file then wait until resumed or cancelled.
 
 pub mod compare;
 pub mod engine;
