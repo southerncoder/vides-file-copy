@@ -1,11 +1,11 @@
 ﻿use std::fs;
-use std::io::{self, Read, Write};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 
 use crossbeam_channel::Sender;
-use tracing::{debug, warn};
+use tracing::warn;
 
 use videcopy_domain::config::JobConfig;
 use videcopy_domain::policy::AttributeMutation;
@@ -92,75 +92,7 @@ impl LocalAdapter {
 
 impl FilesystemAdapter for LocalAdapter {
     fn copy_file(&self, src: &Path, dst: &Path, options: &CopyOptions) -> Result<u64, FsError> {
-        // Ensure destination directory exists.
-        if let Some(parent) = dst.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| FsError::io(parent.display(), e))?;
-        }
-
-        // A junction or hard link can make two paths name one file; creating
-        // `dst` would then truncate the source.
-        if same_file::is_same_file(src, dst).unwrap_or(false) {
-            let same = io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "source and destination are the same file",
-            );
-            return Err(FsError::io(dst.display(), same));
-        }
-
-        // If destination is read-only and we're allowed to overwrite, clear it.
-        if options.force_overwrite_readonly && dst.exists() {
-            #[cfg(windows)]
-            {
-                let mut perms = fs::metadata(dst)
-                    .map_err(|e| FsError::io(dst.display(), e))?
-                    .permissions();
-                if perms.readonly() {
-                    perms.set_readonly(false);
-                    fs::set_permissions(dst, perms)
-                        .map_err(|e| FsError::io(dst.display(), e))?;
-                }
-            }
-        }
-
-        let bytes = if options.progress_counter.is_some() {
-            // Chunked copy: read/write in fixed blocks so the atomic counter
-            // reflects in-flight progress rather than only the final total.
-            let block = if options.block_size > 0 {
-                options.block_size as usize
-            } else {
-                256 * 1024 // 256 KiB default
-            };
-            let counter = options.progress_counter.as_ref().unwrap();
-            // Reset counter so retries start from 0.
-            counter.store(0, Ordering::Relaxed);
-            let mut src_file = fs::File::open(src).map_err(|e| FsError::io(src.display(), e))?;
-            let mut dst_file = fs::File::create(dst).map_err(|e| FsError::io(dst.display(), e))?;
-            let mut buf = vec![0u8; block];
-            let mut total = 0u64;
-            loop {
-                let n = src_file.read(&mut buf).map_err(|e| FsError::io(src.display(), e))?;
-                if n == 0 {
-                    break;
-                }
-                dst_file.write_all(&buf[..n]).map_err(|e| FsError::io(dst.display(), e))?;
-                total += n as u64;
-                counter.store(total, Ordering::Relaxed);
-            }
-            total
-        } else {
-            fs::copy(src, dst).map_err(|e| FsError::io(src.display(), e))?
-        };
-
-        if options.copy_timestamps {
-            self.copy_timestamps_impl(src, dst);
-        }
-
-        // Apply attribute mutations (/+R /-R etc.) after the copy.
-        apply_attribute_mutation(dst, &options.attribute_mutation);
-
-        debug!(src = %src.display(), dst = %dst.display(), bytes, "file copied");
-        Ok(bytes)
+        crate::copy::copy_atomic(src, dst, options)
     }
 
     fn delete_file(&self, path: &Path) -> Result<(), FsError> {
@@ -180,21 +112,6 @@ impl FilesystemAdapter for LocalAdapter {
         let mut unreadable = Vec::new();
         walk_recursive(root, &tx, descend, &mut unreadable)?;
         Ok(unreadable)
-    }
-}
-
-impl LocalAdapter {
-    /// Best-effort timestamp copy. Logs a warning if unavailable on this platform.
-    fn copy_timestamps_impl(&self, src: &Path, dst: &Path) {
-        match copy_timestamps(src, dst) {
-            Ok(()) => {}
-            Err(e) => warn!(
-                src = %src.display(),
-                dst = %dst.display(),
-                error = %e,
-                "timestamp copy not fully supported on this platform"
-            ),
-        }
     }
 }
 
@@ -270,7 +187,7 @@ fn walk_recursive(
 
 /// Apply `/+R`, `/-R`, etc. attribute mutations to `dst` after it has been copied.
 /// No-op on non-Windows; on Windows uses SetFileAttributesW via std permissions.
-fn apply_attribute_mutation(dst: &Path, mutation: &AttributeMutation) {
+pub(crate) fn apply_attribute_mutation(dst: &Path, mutation: &AttributeMutation) {
     #[cfg(windows)]
     {
         use videcopy_domain::policy::AttributeFilter;
@@ -326,7 +243,7 @@ fn apply_attribute_mutation(dst: &Path, mutation: &AttributeMutation) {
 
 /// Copy file timestamps from src to dst.
 /// On Windows this is fully supported; on POSIX, only mtime is reliably settable.
-fn copy_timestamps(src: &Path, dst: &Path) -> io::Result<()> {
+pub(crate) fn copy_timestamps(src: &Path, dst: &Path) -> io::Result<()> {
     #[cfg(windows)]
     {
         // Use std FileTimes — set modified time only for now.

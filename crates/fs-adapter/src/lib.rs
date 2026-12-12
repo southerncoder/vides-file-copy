@@ -5,6 +5,7 @@
 //! sub-modules.
 
 pub mod adapter;
+pub mod copy;
 pub mod error;
 pub mod walk;
 
