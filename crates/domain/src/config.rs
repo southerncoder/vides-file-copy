@@ -41,6 +41,23 @@ pub struct JobConfig {
 }
 
 impl JobConfig {
+    /// The command lines this job would run, for showing before consent.
+    pub fn hook_commands(&self) -> Vec<String> {
+        let scheduling = &self.scheduling;
+        [&scheduling.pre_copy_command, &scheduling.post_copy_command]
+            .into_iter()
+            .flatten()
+            .map(|hook| {
+                let mut line = hook.executable.clone();
+                for arg in &hook.args {
+                    line.push(' ');
+                    line.push_str(arg);
+                }
+                line
+            })
+            .collect()
+    }
+
     /// Wrap in an Arc for shared ownership across threads.
     pub fn into_arc(self) -> Arc<Self> {
         Arc::new(self)

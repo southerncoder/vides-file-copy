@@ -114,7 +114,9 @@ impl CopyEngine {
         }
 
         // Pre-copy hook.
-        if let Some(hook) = &config.scheduling.pre_copy_command {
+        if let Some(hook) = &config.scheduling.pre_copy_command
+            && !config.dry_run
+        {
             run_hook(&hook.executable, &hook.args, config)?;
         }
 
@@ -156,10 +158,14 @@ impl CopyEngine {
         let result = self.run_pipeline(log)?;
 
         // Post-copy hook.
-        if let Some(hook) = &config.scheduling.post_copy_command {
-            let _ = std::process::Command::new(&hook.executable)
-                .args(&hook.args)
-                .spawn();
+        if let Some(hook) = &config.scheduling.post_copy_command
+            && !config.dry_run
+        {
+            match std::process::Command::new(&hook.executable).args(&hook.args).status() {
+                Ok(status) if status.success() => {}
+                Ok(status) => error!(executable = %hook.executable, %status, "post-copy hook failed"),
+                Err(e) => error!(executable = %hook.executable, error = %e, "post-copy hook failed"),
+            }
         }
 
         Ok(result)

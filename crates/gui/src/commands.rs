@@ -56,6 +56,9 @@ pub struct StartJobRequest {
     /// JSON-serialised `JobConfig`.  The frontend can build this via
     /// the profile system or the live form.
     pub config_json: String,
+    /// The user has seen and approved the job's commands.
+    #[serde(default)]
+    pub allow_hooks: bool,
 }
 
 /// One actively-copying file (returned by `get_queue_items`).
@@ -214,7 +217,18 @@ pub fn start_job(
     request: StartJobRequest,
     state: State<'_, JobState>,
 ) -> Result<(), String> {
+    require_hook_consent(&request.config_json, request.allow_hooks)?;
     start_job_inner(&request.config_json, &state)
+}
+
+/// Refuse a job that would run commands the user has not agreed to.
+pub(crate) fn require_hook_consent(config_json: &str, allow_hooks: bool) -> Result<(), String> {
+    let config: JobConfig = serde_json::from_str(config_json).map_err(|e| e.to_string())?;
+    let hooks = config.hook_commands();
+    if allow_hooks || config.dry_run || hooks.is_empty() {
+        return Ok(());
+    }
+    Err(format!("this job runs commands that need your consent:\n{}", hooks.join("\n")))
 }
 
 /// Poll progress.  Returns zeros when no job has been started.
@@ -518,6 +532,26 @@ mod tests {
         }
 
         assert!(stopped.load(Ordering::SeqCst), "new job overtook the old one");
+    }
+
+    #[test]
+    fn hooks_need_consent() {
+        let config = videcopy_domain::config::JobConfigBuilder::new()
+            .source("a")
+            .destination("b")
+            .scheduling(videcopy_domain::policy::SchedulingPolicy {
+                pre_copy_command: Some(videcopy_domain::policy::HookCommand {
+                    executable: "prep".into(),
+                    args: vec!["--now".into()],
+                }),
+                ..Default::default()
+            })
+            .build()
+            .unwrap();
+        let json = serde_json::to_string(&config).unwrap();
+
+        assert!(require_hook_consent(&json, false).unwrap_err().contains("prep --now"));
+        assert!(require_hook_consent(&json, true).is_ok());
     }
 
     #[test]

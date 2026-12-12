@@ -42,6 +42,9 @@ enum ProfileAction {
     Run {
         /// Profile name.
         name: String,
+        /// Run the commands the profile carries before and after copying.
+        #[arg(long = "allow-hooks")]
+        allow_hooks: bool,
     },
     /// List all saved profiles.
     List,
@@ -205,8 +208,15 @@ fn cli() -> Result<()> {
                 let config = opts.into_job_config()?;
                 profile::save(&name, &config)?;
             }
-            ProfileAction::Run { name } => {
+            ProfileAction::Run { name, allow_hooks } => {
                 let config = profile::load(&name)?;
+                let hooks = config.hook_commands();
+                if !allow_hooks && !config.dry_run && !hooks.is_empty() {
+                    anyhow::bail!(
+                        "profile '{name}' runs commands; review them and add --allow-hooks:\n  {}",
+                        hooks.join("\n  ")
+                    );
+                }
                 let engine = videcopy_engine::engine::CopyEngine::new(config.into_arc());
                 let result = engine.run()?;
                 eprintln!(

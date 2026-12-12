@@ -1,4 +1,5 @@
 ﻿use std::fs;
+#[cfg(not(windows))]
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;

@@ -22,3 +22,33 @@ fn dry_run_lists_what_purge_would_delete() {
     assert!(log.contains("would purge"), "{log}");
     assert!(dst.join("orphan.txt").exists());
 }
+
+#[test]
+fn profile_with_hooks_needs_allow_hooks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, dst) = (tmp.path().join("src"), tmp.path().join("dst"));
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("a.txt"), "a").unwrap();
+    let videcopy = || {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_videcopy"));
+        command.env("VIDECOPY_PROFILE_DIR", tmp.path().join("profiles"));
+        command
+    };
+    let saved = videcopy()
+        .args(["profile", "save", "p"])
+        .arg(&src)
+        .arg("--destination")
+        .arg(&dst)
+        .args(["--post-command", "some-hook-program"])
+        .output()
+        .unwrap();
+    assert!(saved.status.success(), "{}", String::from_utf8_lossy(&saved.stderr));
+
+    let refused = videcopy().args(["profile", "run", "p"]).output().unwrap();
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("some-hook-program"));
+    assert!(!dst.exists());
+
+    let allowed = videcopy().args(["profile", "run", "p", "--allow-hooks"]).output().unwrap();
+    assert!(allowed.status.success(), "{}", String::from_utf8_lossy(&allowed.stderr));
+}
