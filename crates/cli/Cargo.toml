@@ -1,0 +1,23 @@
+﻿[package]
+name = "videcopy"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+videcopy-domain = { path = "../domain" }
+videcopy-engine = { path = "../engine" }
+videcopy-verify-log = { path = "../verify-log" }
+clap = { workspace = true }
+anyhow = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+dirs = { workspace = true }
+
+[dev-dependencies]
+tempfile  = { workspace = true }
+filetime  = { workspace = true }
+assert_cmd = "2"
+predicates = "3"

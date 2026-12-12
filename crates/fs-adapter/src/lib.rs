@@ -1,0 +1,14 @@
+﻿//! videcopy-fs-adapter: platform-specific filesystem operations.
+//!
+//! The `FilesystemAdapter` trait is the single abstraction boundary between
+//! the execution engine and the OS. Platform implementations live in
+//! sub-modules.
+
+pub mod adapter;
+pub mod error;
+pub mod walk;
+
+pub use adapter::{CopyOptions, FilesystemAdapter, LocalAdapter};
+pub use error::FsError;
+pub use walk::WalkEntry;
+

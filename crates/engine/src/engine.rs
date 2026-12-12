@@ -1,0 +1,914 @@
+﻿use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use crossbeam_channel::{bounded, Receiver};
+use tracing::{error, info, warn};
+
+use videcopy_domain::config::JobConfig;
+use videcopy_domain::policy::{CollisionPolicy, FilterPolicy, VerifyPolicy};
+use videcopy_fs_adapter::adapter::{CopyOptions, FilesystemAdapter, LocalAdapter};
+use videcopy_fs_adapter::walk::WalkEntry;
+use videcopy_verify_log::verify::{verify_files, VerifyItem, VerifyResult};
+
+use crate::compare::should_copy;
+use crate::filter::{glob_match, should_include_dir, should_include_file};
+use crate::paths::{ensure_no_overlap, path_key, renamed_destination};
+use crate::progress::{CopyOutcome, JobProgress};
+use crate::work::WorkItem;
+
+/// Summary produced at the end of a job run.
+#[derive(Debug)]
+pub struct EngineResult {
+    pub files_copied: u64,
+    pub files_skipped: u64,
+    pub files_failed: u64,
+    pub bytes_copied: u64,
+    pub verify: Option<VerifyResult>,
+    pub files_purged: u64,
+}
+
+impl EngineResult {
+    /// Every file copied and, if a verify pass ran, every copy checked out.
+    pub fn is_success(&self) -> bool {
+        self.files_failed == 0 && self.verify.as_ref().is_none_or(|v| v.files_failed == 0)
+    }
+}
+
+/// The main copy engine.  Owns configuration; call `run()` to execute.
+pub struct CopyEngine {
+    config: Arc<JobConfig>,
+    adapter: Arc<dyn FilesystemAdapter>,
+    progress: Arc<JobProgress>,
+    cancelled: Arc<AtomicBool>,
+    paused: Arc<AtomicBool>,
+}
+
+impl CopyEngine {
+    pub fn new(config: Arc<JobConfig>) -> Self {
+        let adapter = Arc::new(LocalAdapter::new(Arc::clone(&config)));
+        let progress = JobProgress::new();
+        Self {
+            config,
+            adapter,
+            progress,
+            cancelled: Arc::new(AtomicBool::new(false)),
+            paused: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// Return a clone of the shared progress counters for external observers.
+    pub fn progress(&self) -> Arc<JobProgress> {
+        Arc::clone(&self.progress)
+    }
+
+    /// Return the cancellation flag.  Set it to `true` to cancel the job.
+    pub fn cancel_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.cancelled)
+    }
+
+    /// Return the pause flag.  Set it to `true` to pause; `false` to resume.
+    pub fn pause_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.paused)
+    }
+
+    /// Cancel the running job cooperatively.
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+
+    /// Pause the running job (workers drain their current file and wait).
+    pub fn pause(&self) {
+        self.paused.store(true, Ordering::Relaxed);
+        self.progress.is_paused.store(true, Ordering::Relaxed);
+    }
+
+    /// Resume a paused job.
+    pub fn resume(&self) {
+        self.paused.store(false, Ordering::Relaxed);
+        self.progress.is_paused.store(false, Ordering::Relaxed);
+    }
+
+    /// Execute the job synchronously.  Returns when all work is done.
+    pub fn run(&self) -> Result<EngineResult> {
+        let config = &self.config;
+
+        // Pre-copy hook.
+        if let Some(hook) = &config.scheduling.pre_copy_command {
+            run_hook(&hook.executable, &hook.args, config)?;
+        }
+
+        // Delayed start.
+        if let Some(start_after) = config.scheduling.start_after {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs() as i64;
+            if start_after > now {
+                let wait = Duration::from_secs((start_after - now) as u64);
+                info!(seconds = wait.as_secs(), "delayed start: waiting");
+                thread::sleep(wait);
+            }
+        }
+
+        // Wait for source availability.
+        if config.scheduling.wait_for_source {
+            wait_for_sources(&config.sources)?;
+        }
+
+        // Copying a tree into itself truncates files and lets purge eat sources.
+        ensure_no_overlap(config)?;
+
+        // /PRP — preprocess: walk sources first to compute accurate totals.
+        if config.copy_mode.preprocess {
+            self.run_preprocess();
+        }
+
+        // Stage 1: walk + Stage 2: copy (pipelined via bounded channel).
+        let result = self.run_pipeline()?;
+
+        // Post-copy hook.
+        if let Some(hook) = &config.scheduling.post_copy_command {
+            let _ = std::process::Command::new(&hook.executable)
+                .args(&hook.args)
+                .spawn();
+        }
+
+        Ok(result)
+    }
+
+    /// Walk sources without copying — populate `files_planned` / `bytes_planned`
+    /// in the progress counters so the UI can show a meaningful total.
+    fn run_preprocess(&self) {
+        use std::sync::atomic::Ordering::Relaxed;
+
+        let config = &self.config;
+        let progress = &self.progress;
+        let filter = &config.filter;
+
+        for source in &config.sources {
+            let (tx, rx) = bounded::<WalkEntry>(512);
+            let adapter = Arc::clone(&self.adapter);
+            let source_clone = source.clone();
+
+            let config_for_walk = Arc::clone(config);
+            let walk_handle = thread::spawn(move || {
+                let descend = |dir: &WalkEntry| should_include_dir(dir, &config_for_walk.filter);
+                let _ = adapter.walk(&source_clone, tx, &descend);
+            });
+
+            for entry in &rx {
+                if self.cancelled.load(Relaxed) {
+                    break;
+                }
+                if entry.is_dir {
+                    continue;
+                }
+                if should_include_file(&entry, filter) {
+                    progress.files_planned.fetch_add(1, Relaxed);
+                    progress.bytes_planned.fetch_add(entry.size, Relaxed);
+                }
+            }
+
+            if walk_handle.join().is_err() {
+                warn!("preprocess: walk thread panicked; totals may be incomplete");
+            }
+        }
+
+        info!(
+            files_planned = progress.files_planned.load(Relaxed),
+            bytes_planned = progress.bytes_planned.load(Relaxed),
+            "preprocess complete"
+        );
+    }
+
+    fn run_pipeline(&self) -> Result<EngineResult> {
+        let config = Arc::clone(&self.config);
+        let adapter = Arc::clone(&self.adapter);
+        let progress = Arc::clone(&self.progress);
+        let cancelled = Arc::clone(&self.cancelled);
+        let paused = Arc::clone(&self.paused);
+
+        let channel_depth = config.concurrency.search_cache_depth;
+        let (work_tx, work_rx) = bounded::<WorkItem>(channel_depth);
+        let (walk_tx, walk_rx) = bounded::<WalkEntry>(channel_depth);
+
+        // Track expected destination paths for the purge pass.
+        // A dry run still walks the purge pass, in report-only mode.
+        let need_purge = config.copy_mode.purge;
+        let expected_dsts: Arc<Mutex<HashSet<PathBuf>>> =
+            Arc::new(Mutex::new(HashSet::new()));
+
+        // ── Stage 1: Walk ────────────────────────────────────────────────────
+        let sources = config.sources.clone();
+        let progress_for_walk = Arc::clone(&progress);
+        let config_for_walk = Arc::clone(&config);
+        let adapter_for_walk = Arc::clone(&adapter);
+
+        let walk_handle = thread::spawn({
+            let walk_tx = walk_tx.clone();
+            let adapter = Arc::clone(&adapter_for_walk);
+            // Returns `false` if any source could not be fully enumerated.
+            move || {
+                let mut complete = true;
+                let descend = |dir: &WalkEntry| should_include_dir(dir, &config_for_walk.filter);
+                for source in &sources {
+                    let unreadable = adapter.walk(source, walk_tx.clone(), &descend).unwrap_or_else(|e| {
+                        error!(source = %source.display(), error = %e, "walk error");
+                        vec![source.clone()]
+                    });
+                    for path in unreadable {
+                        progress_for_walk.files_failed.fetch_add(1, Ordering::Relaxed);
+                        progress_for_walk.push_completed(
+                            path.display().to_string(), 0, CopyOutcome::Failed, None, None);
+                        complete = false;
+                    }
+                }
+                drop(walk_tx);
+                complete
+            }
+        });
+
+        drop(walk_tx);
+
+        // ── Stage 1.5: Route to work channel ─────────────────────────────────
+        let work_tx_clone = work_tx.clone();
+        let config_for_router = Arc::clone(&config);
+        let progress_for_router = Arc::clone(&progress);
+        let expected_for_router = Arc::clone(&expected_dsts);
+        let cancelled_for_router = Arc::clone(&cancelled);
+        let paused_for_router = Arc::clone(&paused);
+
+        let router_handle = thread::spawn(move || {
+            let filter = &config_for_router.filter;
+            // Counterparts of filtered-out folders, which purge must not enter.
+            let mut protected: HashSet<PathBuf> = HashSet::new();
+
+            // Two sources can map different files onto one destination.
+            let collision = config_for_router.collision.clone();
+            let may_collide = config_for_router.sources.len() > 1;
+            let mut claimed: HashMap<PathBuf, usize> = HashMap::new();
+            // Under `Overwrite` only the last claimant is copied, so items are
+            // held until the walk ends. Superseded sources are left untouched.
+            let defer = may_collide && collision == CollisionPolicy::Overwrite;
+            let mut deferred: Vec<Option<WorkItem>> = Vec::new();
+
+            for entry in &walk_rx {
+                // Honour pause: spin until resumed or cancelled.
+                while paused_for_router.load(Ordering::Relaxed)
+                    && !cancelled_for_router.load(Ordering::Relaxed)
+                {
+                    thread::sleep(Duration::from_millis(50));
+                }
+                if cancelled_for_router.load(Ordering::Relaxed) {
+                    break;
+                }
+
+                let mut dst = map_to_destination(&entry.path, &config_for_router);
+
+                // Purge protects everything the source holds, filtered or not.
+                if need_purge {
+                    expected_for_router.lock().unwrap().insert(path_key(&dst));
+                }
+
+                if entry.is_dir {
+                    if !should_include_dir(&entry, filter) {
+                        protected.insert(path_key(&dst));
+                        continue;
+                    }
+                    if !config_for_router.dry_run
+                        && let Err(e) = std::fs::create_dir_all(&dst)
+                    {
+                        warn!(path = %dst.display(), error = %e, "failed to create directory");
+                    }
+                    continue;
+                }
+
+                // Apply file filter.
+                if !should_include_file(&entry, filter) {
+                    progress_for_router
+                        .files_skipped
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    continue;
+                }
+
+                progress_for_router
+                    .files_found
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+
+                if config_for_router.copy_mode.dirs_only {
+                    continue;
+                }
+
+                // Overwrite behaves like copying the sources in turn: a later file
+                // must pass the compare rules against the one it would replace.
+                if defer {
+                    let against = claimed
+                        .get(&path_key(&dst))
+                        .and_then(|&i| deferred[i].as_ref())
+                        .map_or(dst.as_path(), |item| item.src.as_path());
+                    if !should_copy(&entry, against, &config_for_router.compare) {
+                        progress_for_router.files_skipped.fetch_add(1, Ordering::Relaxed);
+                        record(&progress_for_router, &entry.path, entry.size, CopyOutcome::Skipped);
+                        continue;
+                    }
+                }
+
+                let mut superseded = None;
+                if may_collide {
+                    if let Some(&previous) = claimed.get(&path_key(&dst)) {
+                        match collision {
+                            CollisionPolicy::Skip => {
+                                warn!(src = %entry.path.display(), dst = %dst.display(),
+                                      "collision: skipping");
+                                progress_for_router.files_skipped.fetch_add(1, Ordering::Relaxed);
+                                record(&progress_for_router, &entry.path, entry.size, CopyOutcome::Skipped);
+                                continue;
+                            }
+                            CollisionPolicy::Abort => {
+                                error!(src = %entry.path.display(), dst = %dst.display(),
+                                       "collision: aborting job");
+                                progress_for_router.files_failed.fetch_add(1, Ordering::Relaxed);
+                                record(&progress_for_router, &entry.path, entry.size, CopyOutcome::Failed);
+                                cancelled_for_router.store(true, Ordering::Relaxed);
+                                break;
+                            }
+                            CollisionPolicy::Rename => {
+                                dst = renamed_destination(&entry.path, &dst, &claimed);
+                                if need_purge {
+                                    expected_for_router.lock().unwrap().insert(path_key(&dst));
+                                }
+                            }
+                            CollisionPolicy::Overwrite => superseded = Some(previous),
+                        }
+                    }
+                    claimed.insert(path_key(&dst), deferred.len());
+                }
+
+                let item = WorkItem::new(entry.path.clone(), dst, entry.size, entry.modified_secs, entry.file_attributes);
+                if defer {
+                    if let Some(previous) = superseded {
+                        if let Some(old) = deferred[previous].take() {
+                            record(&progress_for_router, &old.src, old.size, CopyOutcome::Skipped);
+                        }
+                        progress_for_router.files_skipped.fetch_add(1, Ordering::Relaxed);
+                    }
+                    deferred.push(Some(item));
+                } else if work_tx_clone.send(item).is_err() {
+                    break;
+                }
+            }
+
+            for item in deferred.into_iter().flatten() {
+                if cancelled_for_router.load(Ordering::Relaxed)
+                    || work_tx_clone.send(item).is_err()
+                {
+                    break;
+                }
+            }
+            drop(work_tx_clone);
+            protected
+        });
+
+        drop(work_tx);
+
+        // ── Stage 2: Copy workers ─────────────────────────────────────────────
+        let copy_threads = config.concurrency.directory_copy_threads.max(1) as usize;
+        let copy_options = build_copy_options(&config);
+        let need_verify = !matches!(config.verify, VerifyPolicy::None)
+            || config.copy_mode.verify_after_copy;
+
+        let compare_policy = config.compare.clone();
+        let move_files = config.copy_mode.move_files;
+
+        let mut worker_handles = Vec::with_capacity(copy_threads);
+        for worker_id in 0..copy_threads {
+            let rx: Receiver<WorkItem> = work_rx.clone();
+            let adapter = Arc::clone(&adapter);
+            let progress = Arc::clone(&progress);
+            let opts = copy_options.clone();
+            let dry_run = config.dry_run;
+            let retry_count = config.error.retry_count;
+            let retry_interval = config.error.retry_interval_secs;
+            let compare = compare_policy.clone();
+            let cancelled = Arc::clone(&cancelled);
+            let paused = Arc::clone(&paused);
+            let fatal_codes = config.error.fatal_error_codes.clone();
+
+            worker_handles.push(thread::spawn(move || -> Vec<(PathBuf, PathBuf)> {
+                let mut copied_pairs: Vec<(PathBuf, PathBuf)> = Vec::new();
+                for item in &rx {
+                    // Honour pause: wait until resumed or cancelled.
+                    while paused.load(Ordering::Relaxed)
+                        && !cancelled.load(Ordering::Relaxed)
+                    {
+                        thread::sleep(Duration::from_millis(50));
+                    }
+                    if cancelled.load(Ordering::Relaxed) {
+                        break;
+                    }
+
+                    // ComparePolicy: check whether this file should actually be copied.
+                    let src_entry = videcopy_fs_adapter::walk::WalkEntry {
+                        path: item.src.clone(),
+                        is_dir: false,
+                        size: item.size,
+                        modified_secs: item.modified_secs,
+                        file_attributes: item.file_attributes,
+                    };
+                    if !should_copy(&src_entry, &item.dst, &compare) {
+                        progress
+                            .files_skipped
+                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let name = item.src.file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        progress.push_completed(name, item.size, crate::progress::CopyOutcome::Skipped, None, None);
+                        continue;
+                    }
+
+                    // Wire per-file progress counter into the copy options.
+                    let mut item_opts = opts.clone();
+                    item_opts.progress_counter = Some(Arc::clone(&item.bytes_written));
+
+                    // Register this file as "active" in the queue.
+                    progress.push_active(crate::progress::ActiveItem {
+                        src: item.src.clone(),
+                        dst: item.dst.clone(),
+                        total_bytes: item.size,
+                        bytes_written: Arc::clone(&item.bytes_written),
+                        worker_id,
+                    });
+
+                    let ok = copy_with_retry(
+                        worker_id,
+                        &item,
+                        &*adapter,
+                        &item_opts,
+                        &progress,
+                        dry_run,
+                        retry_count,
+                        retry_interval,
+                        &cancelled,
+                        &fatal_codes,
+                    );
+
+                    // Remove from active queue and record in history.
+                    progress.pop_active(worker_id, &item.src);
+                    let name = item.src.file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    let (outcome, src_path, dst_path) = if dry_run {
+                        (CopyOutcome::Skipped, None, None)
+                    } else if ok {
+                        (CopyOutcome::Copied, None, None)
+                    } else {
+                        (
+                            crate::progress::CopyOutcome::Failed,
+                            Some(item.src.to_string_lossy().into_owned()),
+                            Some(item.dst.to_string_lossy().into_owned()),
+                        )
+                    };
+                    progress.push_completed(name, item.size, outcome, src_path, dst_path);
+
+                    if ok && need_verify {
+                        copied_pairs.push((item.src.clone(), item.dst.clone()));
+                    }
+
+                    // /M — move: delete source file after successful copy.
+                    // With verification on, deletion waits for the verify pass.
+                    if ok && move_files && !dry_run && !need_verify {
+                        if let Err(e) = std::fs::remove_file(&item.src) {
+                            warn!(path = %item.src.display(), error = %e,
+                                  "move: failed to delete source file");
+                        }
+                    }
+                }
+                copied_pairs
+            }));
+        }
+
+        // Only workers may hold receivers: if they all exit early, the router's
+        // `send` must fail instead of blocking forever.
+        drop(work_rx);
+
+        let walk_complete = walk_handle.join().unwrap_or(false);
+        let routed = router_handle.join();
+
+        let mut verify_pairs: Vec<(PathBuf, PathBuf)> = Vec::new();
+        for h in worker_handles {
+            if let Ok(pairs) = h.join() {
+                verify_pairs.extend(pairs);
+            }
+        }
+
+        // ── Cancellation cleanup (ENH-07) ─────────────────────────────────────
+        if self.cancelled.load(Ordering::Relaxed) {
+            if matches!(config.cancellation.cleanup, videcopy_domain::CancelCleanup::Delete) {
+                // A destination whose source is gone is the only copy left.
+                for (_, dst) in verify_pairs.iter().filter(|(src, _)| src.exists()) {
+                    if let Err(e) = std::fs::remove_file(dst) {
+                        warn!(path = %dst.display(), error = %e, "cancel cleanup: failed to delete");
+                    } else {
+                        info!(path = %dst.display(), "cancel cleanup: deleted copied file");
+                    }
+                }
+            }
+        }
+
+        // ── Purge pass ────────────────────────────────────────────────────────
+        let mut files_purged = 0u64;
+        if need_purge {
+            // A partial expected set would mark good files as orphans.
+            match &routed {
+                Ok(protected) if walk_complete && !self.cancelled.load(Ordering::Relaxed) => {
+                    let expected = expected_dsts.lock().unwrap();
+                    files_purged = purge_orphans(
+                        &config.destination,
+                        &expected,
+                        protected,
+                        config.dry_run,
+                        &config.filter,
+                    );
+                }
+                _ => warn!("purge skipped: the sources were not fully enumerated"),
+            }
+        }
+
+        // ── Post-copy verify pass ─────────────────────────────────────────────
+        let moved_candidates: Vec<PathBuf> =
+            verify_pairs.iter().map(|(src, _)| src.clone()).collect();
+        let verify_result = if need_verify && !verify_pairs.is_empty() {
+            let policy = if config.copy_mode.verify_after_copy
+                && matches!(config.verify, VerifyPolicy::None)
+            {
+                // /V with no explicit hash policy → Blake3 (our default).
+                VerifyPolicy::Blake3
+            } else {
+                config.verify.clone()
+            };
+
+            let items: Vec<VerifyItem> = verify_pairs
+                .into_iter()
+                .map(|(src, dst)| VerifyItem { source: src, destination: dst })
+                .collect();
+
+            match verify_files(&items, &policy) {
+                Ok(r) => {
+                    info!(
+                        verified = r.files_verified,
+                        passed = r.files_passed,
+                        failed = r.files_failed,
+                        "verify complete"
+                    );
+                    for m in &r.mismatches {
+                        warn!(
+                            src = %m.source.display(),
+                            dst = %m.destination.display(),
+                            detail = %m.detail,
+                            "verify mismatch"
+                        );
+                    }
+                    Some(r)
+                }
+                Err(e) => {
+                    error!(error = %e, "verify pass failed");
+                    progress.files_failed.fetch_add(items.len() as u64, Ordering::Relaxed);
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
+        // /M with verification: delete only sources whose copy checked out.
+        if move_files {
+            if let Some(verify) = &verify_result {
+                let bad: HashSet<&PathBuf> = verify.mismatches.iter().map(|m| &m.source).collect();
+                for src in moved_candidates.iter().filter(|src| !bad.contains(src)) {
+                    if let Err(e) = std::fs::remove_file(src) {
+                        warn!(path = %src.display(), error = %e, "move: failed to delete source file");
+                    }
+                }
+            }
+        }
+
+        let result = EngineResult {
+            files_copied: progress.files_copied.load(std::sync::atomic::Ordering::SeqCst),
+            files_skipped: progress.files_skipped.load(std::sync::atomic::Ordering::SeqCst),
+            files_failed: progress.files_failed.load(std::sync::atomic::Ordering::SeqCst),
+            bytes_copied: progress.bytes_copied.load(std::sync::atomic::Ordering::SeqCst),
+            verify: verify_result,
+            files_purged,
+        };
+
+        info!(
+            files_copied = result.files_copied,
+            files_purged = result.files_purged,
+            bytes_copied = result.bytes_copied,
+            files_failed = result.files_failed,
+            "job complete"
+        );
+
+        Ok(result)
+    }
+}
+
+/// Add a history row for a file that never reaches a copy worker.
+fn record(progress: &JobProgress, path: &Path, size: u64, outcome: CopyOutcome) {
+    let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned();
+    progress.push_completed(name, size, outcome, None, None);
+}
+
+/// Map a source path to the corresponding destination path.
+fn map_to_destination(src: &Path, config: &JobConfig) -> PathBuf {
+    if config.copy_mode.consolidate || config.sources.len() == 1 {
+        // Strip whichever source prefix matches this entry, then place at dst root.
+        for source in &config.sources {
+            if let Ok(relative) = src.strip_prefix(source) {
+                return config.destination.join(relative);
+            }
+        }
+        // Fallback: file directly at dst root.
+        config.destination.join(src.file_name().unwrap_or_default())
+    } else {
+        // Multiple sources without /C: mirror each under a per-source subdir.
+        for source in &config.sources {
+            if let Ok(relative) = src.strip_prefix(source) {
+                let source_name = source
+                    .file_name()
+                    .unwrap_or_else(|| std::ffi::OsStr::new("unknown"));
+                return config.destination.join(source_name).join(relative);
+            }
+        }
+        // Fallback: put at destination root.
+        config.destination.join(src.file_name().unwrap_or_default())
+    }
+}
+
+fn build_copy_options(config: &JobConfig) -> CopyOptions {
+    CopyOptions {
+        copy_attributes: config.metadata.copy_attributes,
+        copy_timestamps: config.metadata.copy_timestamps,
+        no_cache: config.concurrency.no_system_cache,
+        force_overwrite_readonly: config.compare.force_overwrite_readonly,
+        attribute_mutation: config.metadata.attribute_mutation.clone(),
+        block_size: config.concurrency.file_copy_block_size,
+        progress_counter: None, // set per-item in the worker loop
+    }
+}
+
+/// Copy a single work item with retry logic.  Returns `true` on success.
+///
+/// If a non-transient I/O error carries an OS code listed in
+/// `fatal_error_codes`, the `cancelled` flag is set so all workers stop.
+fn copy_with_retry(
+    worker_id: usize,
+    item: &WorkItem,
+    adapter: &dyn FilesystemAdapter,
+    opts: &CopyOptions,
+    progress: &JobProgress,
+    dry_run: bool,
+    retry_count: u32,
+    retry_interval_secs: u32,
+    cancelled: &AtomicBool,
+    fatal_error_codes: &[i32],
+) -> bool {
+    use std::sync::atomic::Ordering;
+
+    if dry_run {
+        info!(worker_id, src = %item.src.display(), dst = %item.dst.display(), "dry-run: would copy");
+        progress.files_skipped.fetch_add(1, Ordering::Relaxed);
+        return false;
+    }
+
+    let mut attempts = 0u32;
+    loop {
+        match adapter.copy_file(&item.src, &item.dst, opts) {
+            Ok(bytes) => {
+                // If a progress_counter was set, the adapter already stored
+                // the total in item.bytes_written via the counter.  Only add
+                // to the job-level bytes_copied (not to item.bytes_written).
+                if opts.progress_counter.is_none() {
+                    item.bytes_written.fetch_add(bytes, Ordering::Relaxed);
+                }
+                progress.files_copied.fetch_add(1, Ordering::Relaxed);
+                progress.bytes_copied.fetch_add(bytes, Ordering::Relaxed);
+                return true;
+            }
+            Err(e) if e.is_transient() && attempts < retry_count => {
+                attempts += 1;
+                warn!(
+                    worker_id,
+                    attempt = attempts,
+                    src = %item.src.display(),
+                    error = %e,
+                    "transient error; retrying"
+                );
+                thread::sleep(Duration::from_secs(retry_interval_secs as u64));
+            }
+            Err(e) => {
+                error!(
+                    worker_id,
+                    src = %item.src.display(),
+                    error = %e,
+                    "copy failed"
+                );
+                // Check if this OS error code should abort the whole job.
+                if let Some(code) = e.os_error_code() {
+                    if fatal_error_codes.contains(&code) {
+                        warn!(
+                            worker_id,
+                            code,
+                            "fatal error code encountered — cancelling job"
+                        );
+                        cancelled.store(true, Ordering::Relaxed);
+                    }
+                }
+                progress.files_failed.fetch_add(1, Ordering::Relaxed);
+                return false;
+            }
+        }
+    }
+}
+
+/// Walk `dst_root` and delete any file not present in `expected`.  Returns the
+/// number of files deleted.
+fn purge_orphans(
+    dst_root: &Path,
+    expected: &HashSet<PathBuf>,
+    protected: &HashSet<PathBuf>,
+    dry_run: bool,
+    filter: &FilterPolicy,
+) -> u64 {
+    let mut count = 0u64;
+    let Ok(walker) = std::fs::read_dir(dst_root) else {
+        return 0;
+    };
+    // Use a manual stack to avoid recursion depth limits on deep trees.
+    let mut stack: Vec<std::fs::DirEntry> = walker.filter_map(|e| e.ok()).collect();
+
+    while let Some(entry) = stack.pop() {
+        let path = entry.path();
+        // `file_type` does not follow links; junctions and symlinks are left alone
+        // so nothing outside the destination is ever touched.
+        let Ok(file_type) = entry.file_type() else { continue };
+        if file_type.is_symlink() {
+            continue;
+        }
+        if file_type.is_dir() {
+            let name = entry.file_name();
+            let name = name.to_str().unwrap_or("");
+            if protected.contains(&path_key(&path))
+                || filter.exclude_dirs.iter().any(|pat| glob_match(pat, name))
+            {
+                continue;
+            }
+            if let Ok(children) = std::fs::read_dir(&path) {
+                stack.extend(children.filter_map(|e| e.ok()));
+            }
+        } else if !expected.contains(&path_key(&path)) {
+            // EXP-04: files matching the exclude filter must NOT be purged.
+            let file_name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("");
+            let excluded = filter
+                .exclude_files
+                .iter()
+                .any(|pat| glob_match(pat, file_name));
+            if excluded {
+                continue;
+            }
+
+            if dry_run {
+                info!(path = %path.display(), "dry-run: would purge");
+            } else {
+                match std::fs::remove_file(&path) {
+                    Ok(()) => {
+                        info!(path = %path.display(), "purged");
+                        count += 1;
+                    }
+                    Err(e) => warn!(path = %path.display(), error = %e, "purge failed"),
+                }
+            }
+        }
+    }
+    count
+}
+
+/// Block until all source paths are accessible on the filesystem.
+fn wait_for_sources(sources: &[PathBuf]) -> Result<()> {
+    for source in sources {
+        let mut attempts = 0usize;
+        while !source.exists() {
+            if attempts == 0 {
+                info!(path = %source.display(), "waiting for source to become available");
+            }
+            thread::sleep(Duration::from_secs(5));
+            attempts += 1;
+            if attempts > 360 {
+                // 30 minutes
+                anyhow::bail!("source still unavailable after 30 minutes: {}", source.display());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Run a pre-copy hook. Non-zero exit code aborts the job.
+fn run_hook(executable: &str, args: &[String], _config: &JobConfig) -> Result<()> {
+    let status = std::process::Command::new(executable)
+        .args(args)
+        .status()
+        .with_context(|| format!("failed to spawn pre-copy hook: {executable}"))?;
+
+    if !status.success() {
+        anyhow::bail!(
+            "pre-copy hook exited with code {:?}; aborting job",
+            status.code()
+        );
+    }
+    Ok(())
+}
+
+/// Substitute `%SRC`, `%DST`, `%DATE`, `%TIME`, and `%SIZE` tokens in a
+/// hook command's executable and argument strings.
+///
+/// Each argument is processed independently — substitution is never applied to
+/// a shell command string — so that paths containing metacharacters (e.g.
+/// `C:\src & del C:\Windows`) cannot perform shell injection.
+///
+/// `%SIZE` is always `0` for pre-copy hooks (no bytes have been transferred
+/// yet). Post-copy hooks may pass the actual byte count.
+pub fn substitute_hook_tokens(
+    executable: &str,
+    args: &[String],
+    src: &str,
+    dst: &str,
+    size_bytes: u64,
+) -> (String, Vec<String>) {
+    let size_str = size_bytes.to_string();
+    let subst = |s: &str| -> String {
+        s.replace("%SRC",  src)
+         .replace("%DST",  dst)
+         .replace("%SIZE", &size_str)
+    };
+    let exe_out  = subst(executable);
+    let args_out = args.iter().map(|a| subst(a)).collect();
+    (exe_out, args_out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::substitute_hook_tokens;
+
+    // ── Phase 8 (#8.13) — Pre-command token substitution ──────────────────────
+
+    #[test]
+    fn hook_tokens_substituted_per_argument() {
+        // Template: executable="prep.cmd", args=["%SRC", "%DST", "%SIZE"]
+        // Pre-copy invocation: size_bytes=0 (%SIZE is always 0 before copy starts).
+        let (exe, args) = substitute_hook_tokens(
+            "prep.cmd",
+            &["%SRC".to_string(), "%DST".to_string(), "%SIZE".to_string()],
+            r"C:\src",
+            r"D:\dst",
+            0,
+        );
+        assert_eq!(exe, "prep.cmd");
+        assert_eq!(args, vec![r"C:\src", r"D:\dst", "0"]);
+    }
+
+    #[test]
+    fn hook_tokens_size_reflects_post_copy_bytes() {
+        let (_, args) = substitute_hook_tokens(
+            "notify.exe",
+            &["%SIZE".to_string()],
+            r"C:\src",
+            r"D:\dst",
+            1_048_576,
+        );
+        assert_eq!(args, vec!["1048576"]);
+    }
+
+    #[test]
+    fn hook_tokens_path_with_metacharacters_not_injected() {
+        // A path like "C:\src & del C:\Windows" must be passed verbatim as one
+        // argument, not interpreted by a shell.
+        let evil_src = r"C:\src & del C:\Windows";
+        let (_, args) = substitute_hook_tokens(
+            "run.exe",
+            &["%SRC".to_string()],
+            evil_src,
+            r"D:\dst",
+            0,
+        );
+        // The substituted value is the raw path — no shell expansion.
+        assert_eq!(args, vec![evil_src]);
+    }
+}

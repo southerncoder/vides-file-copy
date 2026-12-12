@@ -1,0 +1,9 @@
+/target
+/.cargo/config.toml
+setup.exe
+*.msi
+*.chm
+EULA.doc
+readme.txt
+test_output.txt
+/analysis/

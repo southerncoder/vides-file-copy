@@ -1,0 +1,17 @@
+﻿[package]
+name = "videcopy-engine"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+videcopy-domain = { path = "../domain" }
+videcopy-fs-adapter = { path = "../fs-adapter" }
+videcopy-verify-log = { path = "../verify-log" }
+crossbeam-channel = { workspace = true }
+tracing = { workspace = true }
+anyhow = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

@@ -1,0 +1,23 @@
+﻿//! videcopy-engine: three-stage copy pipeline.
+//!
+//! Stage 1 (Search): walks source trees and emits WorkItems to a bounded channel.
+//! Stage 2 (Copy):   worker pool drains the channel and copies each file.
+//! Stage 3 (Verify): optional post-copy verification pass.
+//!
+//! Cancellation: set `engine.cancel_flag()` to `true`; workers exit after the
+//! current file completes.
+//!
+//! Pause/resume: set `engine.pause_flag()` to `true` to pause; `false` to resume.
+//! Workers finish their current file then spin-wait until resumed or cancelled.
+
+pub mod compare;
+pub mod engine;
+pub mod filter;
+mod paths;
+pub mod progress;
+pub mod work;
+
+pub use engine::{CopyEngine, EngineResult, substitute_hook_tokens};
+pub use progress::{ActiveItem, CompletedItem, CopyOutcome, JobProgress, WorkerProgress};
+pub use work::WorkItem;
+
