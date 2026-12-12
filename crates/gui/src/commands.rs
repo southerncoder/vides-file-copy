@@ -987,7 +987,7 @@ mod tests {
 // ─── Real-file integration tests ─────────────────────────────────────────────
 //
 // These tests exercise the copy engine against the actual on-disk corpus at
-// D:\Code\PersonalDev\RichCopy\test_files\original\Temp  (115 files, 7.8 MB).
+// D:\Code\PersonalDev\RichCopy\test_files\original\Temp  (its contents change over time).
 //
 // Rules:
 //   • The `original\` tree is NEVER modified.
@@ -1030,6 +1030,14 @@ mod real_file_tests {
         std::fs::remove_dir_all(dir).ok();
     }
 
+    fn count_files(dir: &Path) -> u64 {
+        std::fs::read_dir(dir)
+            .expect("read corpus")
+            .flatten()
+            .map(|e| if e.path().is_dir() { count_files(&e.path()) } else { 1 })
+            .sum()
+    }
+
     /// Start a job and block until finished (or panic after 120 s).
     fn run_copy(config: &videcopy_domain::config::JobConfig) -> ProgressSnapshot {
         let json = serde_json::to_string(config).expect("serialise config");
@@ -1070,6 +1078,10 @@ mod real_file_tests {
             return;
         }
 
+        // The corpus is a real temp folder that changes; count it, do not assume.
+        let total = count_files(Path::new(ORIGINAL_TEMP));
+        let logs = count_ext(Path::new(ORIGINAL_TEMP), "log") as u64;
+
         // ── S1: basic full copy ───────────────────────────────────────────────
         {
             let dst = make_sandbox("scenario_basic");
@@ -1080,8 +1092,8 @@ mod real_file_tests {
                 .unwrap();
             let snap = run_copy(&cfg);
             assert!(snap.error.is_none(), "S1 error: {:?}", snap.error);
-            assert_eq!(snap.files_copied, 115,
-                "S1 expected 115 files copied, got {}", snap.files_copied);
+            assert_eq!(snap.files_copied, total,
+                "S1 expected every corpus file copied, got {}", snap.files_copied);
             assert!(snap.bytes_copied > 1_000_000,
                 "S1 expected >1 MB copied, got {} bytes", snap.bytes_copied);
             assert!(dst.join("adhoc_debug.txt").exists(),
@@ -1112,8 +1124,8 @@ mod real_file_tests {
             assert!(snap2.error.is_none(), "S2 error: {:?}", snap2.error);
             assert_eq!(snap2.files_copied, 0,
                 "S2 expected 0 copied (all dests exist), got {}", snap2.files_copied);
-            assert_eq!(snap2.files_skipped, 115,
-                "S2 expected 115 skipped, got {}", snap2.files_skipped);
+            assert_eq!(snap2.files_skipped, total,
+                "S2 expected every file skipped, got {}", snap2.files_skipped);
             drop_sandbox(&dst);
         }
 
@@ -1150,7 +1162,7 @@ mod real_file_tests {
         }
 
         // ── S4: filter — exclude *.log files ─────────────────────────────────
-        // Temp contains exactly 12 .log files; 103 non-log files remain.
+        //
         {
             let dst = make_sandbox("scenario_filter_log");
             let mut filter = FilterPolicy::default();
@@ -1163,10 +1175,10 @@ mod real_file_tests {
                 .unwrap();
             let snap4 = run_copy(&cfg4);
             assert!(snap4.error.is_none(), "S4 error: {:?}", snap4.error);
-            assert_eq!(snap4.files_copied, 103,
-                "S4 expected 103 non-log files copied, got {}", snap4.files_copied);
-            assert_eq!(snap4.files_skipped, 12,
-                "S4 expected 12 .log files filtered out, got {}", snap4.files_skipped);
+            assert_eq!(snap4.files_copied, total - logs,
+                "S4 expected every non-log file copied, got {}", snap4.files_copied);
+            assert_eq!(snap4.files_skipped, logs,
+                "S4 expected every .log file filtered out, got {}", snap4.files_skipped);
             assert_eq!(count_ext(&dst, "log"), 0,
                 "S4 no .log files must exist in dst");
             drop_sandbox(&dst);

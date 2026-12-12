@@ -82,13 +82,11 @@ pub trait FilesystemAdapter: Send + Sync + 'static {
 }
 
 /// Standard local filesystem adapter (and UNC paths on Windows).
-pub struct LocalAdapter {
-    config: Arc<JobConfig>,
-}
+pub struct LocalAdapter;
 
 impl LocalAdapter {
-    pub fn new(config: Arc<JobConfig>) -> Self {
-        Self { config }
+    pub fn new(_config: Arc<JobConfig>) -> Self {
+        Self
     }
 }
 

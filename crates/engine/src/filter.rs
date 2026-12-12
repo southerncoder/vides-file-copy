@@ -289,7 +289,7 @@ mod tests {
     // ── Directory attribute filter tests ──────────────────────────────────────
 
     use super::{should_include_dir};
-    use videcopy_domain::policy::{AttributeFilter, FilterPolicy};
+    use videcopy_domain::policy::{FilterPolicy};
     use videcopy_fs_adapter::walk::WalkEntry;
     use std::path::PathBuf;
 
