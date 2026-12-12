@@ -73,7 +73,20 @@ fn push_mismatch(result: &mut VerifyResult, item: &VerifyItem, detail: String) {
     });
 }
 
+/// `Some` when the source is a link: links match if they point to the same place.
+fn verify_link(item: &VerifyItem) -> Option<Result<Option<String>>> {
+    let is_link = std::fs::symlink_metadata(&item.source).is_ok_and(|m| m.file_type().is_symlink());
+    is_link.then(|| {
+        let src = std::fs::read_link(&item.source)?;
+        let dst = std::fs::read_link(&item.destination)?;
+        Ok((src != dst).then(|| "link targets differ".to_string()))
+    })
+}
+
 fn verify_blake3(item: &VerifyItem) -> Result<Option<String>> {
+    if let Some(result) = verify_link(item) {
+        return result;
+    }
     let src_hash = hash_file_blake3(&item.source)?;
     let dst_hash = hash_file_blake3(&item.destination)?;
     if src_hash == dst_hash {
@@ -99,6 +112,9 @@ fn hash_file_blake3(path: &Path) -> Result<String> {
 }
 
 fn verify_sha256(item: &VerifyItem) -> Result<Option<String>> {
+    if let Some(result) = verify_link(item) {
+        return result;
+    }
     let src_hash = hash_file_sha256(&item.source)?;
     let dst_hash = hash_file_sha256(&item.destination)?;
     Ok((src_hash != dst_hash).then(|| format!("sha256: src={src_hash} dst={dst_hash}")))

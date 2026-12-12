@@ -157,6 +157,7 @@ mod tests {
         WalkEntry {
             path: PathBuf::from("src/test.txt"),
             is_dir: false,
+            is_symlink: false,
             size,
             modified_secs,
             file_attributes: 0,

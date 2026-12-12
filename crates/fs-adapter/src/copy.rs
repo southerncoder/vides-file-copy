@@ -55,6 +55,13 @@ pub fn copy_atomic(src: &Path, dst: &Path, options: &CopyOptions) -> Result<u64,
     };
     fs::create_dir_all(dir).map_err(|e| FsError::io(dir.display(), e))?;
 
+    // Recreate a link as a link. This comes before the same-file check, which
+    // follows links.
+    #[cfg(unix)]
+    if fs::symlink_metadata(src).is_ok_and(|m| m.file_type().is_symlink()) {
+        return copy_link(src, dst, dir);
+    }
+
     // A junction or hard link can make two paths name one file.
     if same_file::is_same_file(src, dst).unwrap_or(false) {
         let same = io::Error::new(
@@ -76,6 +83,9 @@ pub fn copy_atomic(src: &Path, dst: &Path, options: &CopyOptions) -> Result<u64,
     if stamp(src) != before {
         return Err(FsError::SourceChanged { path: src.display().to_string() });
     }
+
+    #[cfg(unix)]
+    copy_unix_metadata(src, &temp.path).map_err(|e| FsError::io(dst.display(), e))?;
 
     if options.copy_timestamps
         && let Err(e) = copy_timestamps(src, &temp.path)
@@ -102,6 +112,32 @@ pub fn copy_atomic(src: &Path, dst: &Path, options: &CopyOptions) -> Result<u64,
 
     debug!(src = %src.display(), dst = %dst.display(), bytes, "file copied");
     Ok(bytes)
+}
+
+#[cfg(unix)]
+fn copy_link(src: &Path, dst: &Path, dir: &Path) -> Result<u64, FsError> {
+    let target = fs::read_link(src).map_err(|e| FsError::io(src.display(), e))?;
+    let mut temp = Temp { path: temp_path(dir), keep: false };
+    std::os::unix::fs::symlink(target, &temp.path)
+        .and_then(|()| fs::rename(&temp.path, dst))
+        .map_err(|e| FsError::io(dst.display(), e))?;
+    temp.keep = true;
+    Ok(0)
+}
+
+/// Permission bits, then extended attributes where the filesystem takes them.
+#[cfg(unix)]
+fn copy_unix_metadata(src: &Path, temp: &Path) -> io::Result<()> {
+    if let Ok(names) = xattr::list(src) {
+        for name in names {
+            if let Ok(Some(value)) = xattr::get(src, &name)
+                && let Err(e) = xattr::set(temp, &name, &value)
+            {
+                warn!(path = %src.display(), attribute = ?name, error = %e, "attribute not copied");
+            }
+        }
+    }
+    fs::set_permissions(temp, fs::metadata(src)?.permissions())
 }
 
 /// Size and modification time, enough to notice a file being rewritten.

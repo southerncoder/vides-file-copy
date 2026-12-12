@@ -190,6 +190,7 @@ fn walk_recursive(
         let walk_entry = WalkEntry {
             path: path.clone(),
             is_dir: meta.is_dir(),
+            is_symlink: meta.file_type().is_symlink(),
             size: if meta.is_dir() { 0 } else { meta.len() },
             modified_secs,
             file_attributes,

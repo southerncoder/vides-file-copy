@@ -297,6 +297,7 @@ mod tests {
         WalkEntry {
             path: PathBuf::from("somedir"),
             is_dir: true,
+            is_symlink: false,
             size: 0,
             modified_secs: 0,
             file_attributes: attrs,

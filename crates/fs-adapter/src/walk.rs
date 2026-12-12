@@ -7,6 +7,8 @@ pub struct WalkEntry {
     pub path: PathBuf,
     /// True if this is a directory.
     pub is_dir: bool,
+    /// A symbolic link or junction. Never descended into.
+    pub is_symlink: bool,
     /// File size in bytes; 0 for directories.
     pub size: u64,
     /// Last-write time as Unix timestamp (seconds).

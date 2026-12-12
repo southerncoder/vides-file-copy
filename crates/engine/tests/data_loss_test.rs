@@ -430,3 +430,24 @@ fn a_walk_failure_gets_a_history_row() {
     let rows = engine.progress().completed_since(0, 100);
     assert!(rows.iter().any(|r| r.outcome == CopyOutcome::Failed && r.name.ends_with("nope")));
 }
+
+#[cfg(windows)]
+#[test]
+fn links_are_skipped_reported_and_left_in_a_moved_source() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, dst) = (tmp.path().join("src"), tmp.path().join("dst"));
+    let outside = tmp.path().join("outside");
+    write(outside.join("big.txt"), "not part of the source");
+    write(src.join("a.txt"), "a");
+    junction(&src.join("link"), &outside);
+
+    let mode = CopyMode { move_files: true, ..Default::default() };
+    let engine = engine(job(&[&src], &dst, mode).build().unwrap());
+    let result = engine.run().unwrap();
+
+    assert_eq!((result.files_failed, result.files_skipped), (0, 1));
+    assert!(!dst.join("link").exists());
+    assert!(src.join("link").exists() && outside.join("big.txt").exists());
+    let rows = engine.progress().completed_since(0, 100);
+    assert!(rows.iter().any(|r| r.outcome == CopyOutcome::Skipped && r.name == "link"));
+}

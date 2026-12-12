@@ -8,13 +8,18 @@ use std::path::{Path, PathBuf};
 use anyhow::{Result, bail};
 use videcopy_domain::config::JobConfig;
 
-/// Comparison key for a path: case-folded on Windows, unchanged elsewhere.
+/// Comparison key for a path: case-folded where the default filesystem ignores
+/// case (Windows, macOS). On a case-sensitive Mac volume this only makes purge
+/// and collision handling more cautious.
 pub(crate) fn path_key(path: &Path) -> PathBuf {
-    if cfg!(windows) {
-        PathBuf::from(path.to_string_lossy().to_lowercase())
-    } else {
-        path.to_path_buf()
+    if !cfg!(any(windows, target_os = "macos")) {
+        return path.to_path_buf();
     }
+    let name = path.to_string_lossy();
+    // macOS also treats composed and decomposed accents as one name.
+    #[cfg(target_os = "macos")]
+    let name: String = unicode_normalization::UnicodeNormalization::nfc(name.as_ref()).collect();
+    PathBuf::from(name.to_lowercase())
 }
 
 /// Resolve links in the longest existing prefix of `path`; the rest (not yet
@@ -87,5 +92,23 @@ pub(crate) fn renamed_destination(
             return candidate;
         }
         n += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::path_key;
+    use std::path::Path;
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn names_differing_only_in_case_share_a_key() {
+        assert_eq!(path_key(Path::new("A/File.TXT")), path_key(Path::new("a/file.txt")));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn composed_and_decomposed_names_share_a_key() {
+        assert_eq!(path_key(Path::new("\u{e9}")), path_key(Path::new("e\u{301}")));
     }
 }

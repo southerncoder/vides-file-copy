@@ -315,6 +315,15 @@ impl CopyEngine {
                     continue;
                 }
 
+                // Recreating a link needs a privilege on Windows, and following
+                // it would copy files from outside the source.
+                if entry.is_symlink && cfg!(windows) {
+                    warn!(path = %entry.path.display(), "link skipped");
+                    progress_for_router.files_skipped.fetch_add(1, Ordering::Relaxed);
+                    record(&progress_for_router, &entry.path, 0, CopyOutcome::Skipped);
+                    continue;
+                }
+
                 // Overwrite behaves like copying the sources in turn: a later file
                 // must pass the compare rules against the one it would replace.
                 if defer {
@@ -422,6 +431,7 @@ impl CopyEngine {
                     let src_entry = videcopy_fs_adapter::walk::WalkEntry {
                         path: item.src.clone(),
                         is_dir: false,
+                        is_symlink: false,
                         size: item.size,
                         modified_secs: item.modified_secs,
                         file_attributes: item.file_attributes,

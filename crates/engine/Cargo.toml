@@ -17,3 +17,6 @@ same-file = "1"
 [dev-dependencies]
 videcopy-fs-adapter = { path = "../fs-adapter" }
 tempfile = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+unicode-normalization = "0.1"
