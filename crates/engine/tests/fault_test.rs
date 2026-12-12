@@ -34,3 +34,18 @@ fn move_always_verifies() {
     assert!(src.join("a.txt").exists());
     assert!(!result.is_success());
 }
+
+#[test]
+fn a_panicking_worker_fails_the_job_and_blocks_purge() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, dst) = (tmp.path().join("src"), tmp.path().join("dst"));
+    write(src.join("a.txt"), "a");
+    write(dst.join("orphan.txt"), "o");
+
+    let cfg = job(&[&src], &dst, purge()).build().unwrap();
+    let result = faulty(cfg, Fault::PanicCopy("a.txt")).run().unwrap();
+
+    assert!(result.files_failed >= 1);
+    assert!(dst.join("orphan.txt").exists());
+    assert!(!result.is_success());
+}

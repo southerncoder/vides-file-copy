@@ -1,4 +1,5 @@
-﻿use std::collections::{HashMap, HashSet};
+﻿use std::panic::{self, AssertUnwindSafe};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -12,6 +13,7 @@ use tracing::{error, info, warn};
 use videcopy_domain::config::JobConfig;
 use videcopy_domain::policy::{CollisionPolicy, VerifyPolicy};
 use videcopy_fs_adapter::adapter::{CopyOptions, FilesystemAdapter, LocalAdapter};
+use videcopy_fs_adapter::FsError;
 use videcopy_fs_adapter::copy::stamp;
 use videcopy_fs_adapter::walk::WalkEntry;
 use videcopy_verify_log::verify::{verify_files, VerifyItem, VerifyResult};
@@ -505,13 +507,24 @@ impl CopyEngine {
         // `send` must fail instead of blocking forever.
         drop(work_rx);
 
-        let walk_complete = walk_handle.join().unwrap_or(false);
+        // A thread that died may have dropped files without counting them.
+        let walk_complete = walk_handle.join().unwrap_or_else(|_| {
+            progress.files_failed.fetch_add(1, Ordering::Relaxed);
+            false
+        });
         let routed = router_handle.join();
+        if routed.is_err() {
+            progress.files_failed.fetch_add(1, Ordering::Relaxed);
+        }
 
         let mut verify_pairs: Vec<CopiedPair> = Vec::new();
         for h in worker_handles {
-            if let Ok(pairs) = h.join() {
-                verify_pairs.extend(pairs);
+            match h.join() {
+                Ok(pairs) => verify_pairs.extend(pairs),
+                Err(_) => {
+                    error!("a copy worker panicked");
+                    progress.files_failed.fetch_add(1, Ordering::Relaxed);
+                }
             }
         }
 
@@ -534,12 +547,16 @@ impl CopyEngine {
         if need_purge {
             // A partial expected set would mark good files as orphans.
             match &routed {
-                Ok(protected) if walk_complete && !self.cancelled.load(Ordering::Relaxed) => {
+                Ok(protected)
+                    if walk_complete
+                        && progress.files_failed.load(Ordering::Relaxed) == 0
+                        && !self.cancelled.load(Ordering::Relaxed) =>
+                {
                     let expected = expected_dsts.lock().unwrap();
                     purged = purge_orphans(&expected, protected, &config);
                     progress.files_failed.fetch_add(purged.failed, Ordering::Relaxed);
                 }
-                _ => warn!("purge skipped: the sources were not fully enumerated"),
+                _ => warn!("purge skipped: the job did not finish cleanly"),
             }
         }
 
@@ -704,7 +721,15 @@ fn copy_with_retry(
 
     let mut attempts = 0u32;
     loop {
-        match adapter.copy_file(&item.src, &item.dst, opts) {
+        // A panic in one copy fails that file; the worker keeps going.
+        let copied = panic::catch_unwind(AssertUnwindSafe(|| {
+            adapter.copy_file(&item.src, &item.dst, opts)
+        }))
+        .unwrap_or_else(|_| {
+            let panicked = std::io::Error::other("the copy panicked");
+            Err(FsError::io(item.src.display(), panicked))
+        });
+        match copied {
             Ok(bytes) => {
                 // If a progress_counter was set, the adapter already stored
                 // the total in item.bytes_written via the counter.  Only add
