@@ -424,6 +424,8 @@ impl CopyEngine {
 
         let compare_policy = config.compare.clone();
         let move_files = config.copy_mode.move_files;
+        let delete_on_cancel = !config.dry_run
+            && matches!(config.cancellation.cleanup, videcopy_domain::CancelCleanup::Delete);
 
         let mut worker_handles = Vec::with_capacity(copy_threads);
         for worker_id in 0..copy_threads {
@@ -483,6 +485,8 @@ impl CopyEngine {
                         worker_id,
                     });
 
+                    let created = item.dst.symlink_metadata().is_err();
+
                     let ok = copy_with_retry(
                         worker_id,
                         &item,
@@ -526,8 +530,9 @@ impl CopyEngine {
                         log.file(event, &item.src, Some(&item.dst), item.size);
                     }
 
-                    if ok && need_verify {
+                    if ok && (need_verify || (delete_on_cancel && created)) {
                         copied_pairs.push(CopiedPair {
+                            created,
                             stamp: stamp(&item.src),
                             src: item.src.clone(),
                             dst: item.dst.clone(),
@@ -565,10 +570,12 @@ impl CopyEngine {
         }
 
         // ── Cancellation cleanup (ENH-07) ─────────────────────────────────────
-        if self.control.is_cancelled()
-            && matches!(config.cancellation.cleanup, videcopy_domain::CancelCleanup::Delete) {
-                // A destination whose source is gone is the only copy left.
-                for CopiedPair { dst, .. } in verify_pairs.iter().filter(|p| p.src.exists()) {
+        if self.control.is_cancelled() && delete_on_cancel {
+                // Only what this job added: removing a file that replaced an older
+                // one would leave neither, and one whose source is gone is the
+                // only copy left.
+                let added = verify_pairs.iter().filter(|p| p.created && p.src.exists());
+                for CopiedPair { dst, .. } in added {
                     if let Err(e) = std::fs::remove_file(dst) {
                         warn!(path = %dst.display(), error = %e, "cancel cleanup: failed to delete");
                     } else {
@@ -705,6 +712,8 @@ impl CopyEngine {
 struct CopiedPair {
     src: PathBuf,
     dst: PathBuf,
+    /// Nothing was at `dst` before this job copied to it.
+    created: bool,
     stamp: Option<(u64, std::time::SystemTime)>,
 }
 
