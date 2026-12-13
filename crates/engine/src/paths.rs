@@ -53,8 +53,31 @@ pub(crate) fn ensure_no_overlap(config: &JobConfig) -> Result<()> {
     Ok(())
 }
 
+/// Whether a folder between `root` and `path` is a link, so that writing `path`
+/// would land somewhere else. `root` itself may be a link.
+pub(crate) fn behind_link(root: &Path, path: &Path) -> bool {
+    let Ok(relative) = path.strip_prefix(root) else { return false };
+    let mut current = root.to_path_buf();
+    let mut parts = relative.components().peekable();
+    while let Some(part) = parts.next() {
+        if parts.peek().is_none() {
+            break;
+        }
+        current.push(part);
+        // Junctions count as links here too.
+        if current.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) {
+            return true;
+        }
+    }
+    false
+}
+
 fn same_content(a: &Path, b: &Path) -> bool {
     let compare = || -> io::Result<bool> {
+        // Opening a named pipe would wait for a writer forever.
+        if !(a.metadata()?.is_file() && b.metadata()?.is_file()) {
+            return Ok(false);
+        }
         let (a, b) = (File::open(a)?, File::open(b)?);
         if a.metadata()?.len() != b.metadata()?.len() {
             return Ok(false);

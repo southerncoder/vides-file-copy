@@ -75,8 +75,16 @@ pub fn copy_atomic(src: &Path, dst: &Path, options: &CopyOptions) -> Result<u64,
         return copy_link(src, dst, dir);
     }
 
+    // Reading a pipe or device can wait forever, and so can opening one to
+    // compare it below.
+    let special = |p: &Path| fs::metadata(p).is_ok_and(|m| !m.is_file() && !m.is_dir());
+    if special(src) {
+        let kind = io::Error::new(io::ErrorKind::Unsupported, "not a regular file");
+        return Err(FsError::io(src.display(), kind));
+    }
+
     // A junction or hard link can make two paths name one file.
-    if same_file::is_same_file(src, dst).unwrap_or(false) {
+    if !special(dst) && same_file::is_same_file(src, dst).unwrap_or(false) {
         let same = io::Error::new(
             io::ErrorKind::InvalidInput,
             "source and destination are the same file",

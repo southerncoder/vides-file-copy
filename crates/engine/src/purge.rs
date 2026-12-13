@@ -125,7 +125,16 @@ pub(crate) fn purge_orphans(
         return outcome;
     }
 
-    let run = config.destination.join(QUARANTINE_DIR).join(run_id());
+    let trash = config.destination.join(QUARANTINE_DIR);
+    // A linked quarantine would carry purged files out of the destination.
+    if !policy.permanent
+        && trash.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink())
+    {
+        error!(path = %trash.display(), "the quarantine folder is a link; nothing purged");
+        outcome.failed = count;
+        return outcome;
+    }
+    let run = trash.join(run_id());
     for path in found {
         let removed = if policy.permanent {
             std::fs::remove_file(&path)
