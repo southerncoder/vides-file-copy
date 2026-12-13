@@ -39,9 +39,9 @@ pub fn status_for(arg_id: &str, windows: bool) -> Option<Status> {
         | "copy_if_src_larger" | "copy_if_ts_same" | "copy_if_ts_diff" | "copy_if_src_newer"
         | "not_exists" | "exists_only" | "check_last_write" | "force_overwrite"
         | "include_after" | "include_before" | "exclude_after" | "exclude_before" | "set_date"
-        | "collision" | "cancel_cleanup" | "allow_hooks" | "queue_depth" | "serialize_io" => Status::Ok,
+        | "collision" | "cancel_cleanup" | "allow_hooks" | "queue_depth" | "serialize_io" | "priority" => Status::Ok,
 
-        "search_threads" | "file_threads" | "priority"
+        "search_threads" | "file_threads"
         | "check_created" | "check_last_access" | "error_log" | "log_source_path"
         | "log_dest_path" | "log_copied" | "log_purged_list" | "log_purged_count"
         | "log_purged_size" | "log_copied_count" | "log_copied_size" | "log_src_count"
@@ -274,7 +274,6 @@ mod tests {
             &[
                 "search_threads",
                 "file_threads",
-                "priority",
                 "check_created",
                 "check_last_access",
                 "error_log",
@@ -295,7 +294,7 @@ mod tests {
             IGNORED,
         );
         assert_on_both(
-            &["queue_depth", "serialize_io", "log_file", "log_overwrite", "no_log"],
+            &["priority", "queue_depth", "serialize_io", "log_file", "log_overwrite", "no_log"],
             Status::Ok,
         );
     }

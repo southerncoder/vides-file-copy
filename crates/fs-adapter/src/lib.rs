@@ -7,6 +7,7 @@
 pub mod adapter;
 pub mod copy;
 pub mod error;
+pub mod priority;
 pub mod walk;
 #[cfg(windows)]
 mod security;

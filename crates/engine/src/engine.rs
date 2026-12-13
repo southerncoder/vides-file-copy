@@ -10,13 +10,14 @@ use anyhow::{Context, Result};
 use crossbeam_channel::{bounded, Receiver};
 use tracing::{error, info, warn};
 
-use videscopy_domain::{ConcurrencyPolicy, JobControl};
+use videscopy_domain::{ConcurrencyPolicy, JobControl, ProcessPriority};
 use videscopy_domain::config::JobConfig;
 use videscopy_domain::validate::validate;
 use videscopy_domain::policy::{CollisionPolicy, VerifyPolicy};
 use videscopy_fs_adapter::adapter::{CopyOptions, FilesystemAdapter, LocalAdapter};
 use videscopy_fs_adapter::FsError;
 use videscopy_fs_adapter::copy::stamp;
+use videscopy_fs_adapter::priority::{PriorityRestore, set_process_priority};
 use videscopy_fs_adapter::walk::WalkEntry;
 use videscopy_verify_log::verify::{verify_files, VerifyItem, VerifyResult};
 
@@ -165,6 +166,16 @@ impl CopyEngine {
 
         let log = JobLog::open(config)?.map(Arc::new);
 
+        // /PP — set here so the job's threads inherit it and hooks do not.
+        let priority = &config.concurrency.process_priority;
+        let restore = (!config.dry_run && *priority != ProcessPriority::Normal)
+            .then(PriorityRestore::new);
+        if restore.is_some()
+            && let Err(e) = set_process_priority(priority)
+        {
+            warn!("priority not changed: {e}");
+        }
+
         // /PRP — preprocess: walk sources first to compute accurate totals.
         if config.copy_mode.preprocess {
             self.run_preprocess();
@@ -172,6 +183,7 @@ impl CopyEngine {
 
         // Stage 1: walk + Stage 2: copy (pipelined via bounded channel).
         let result = self.run_pipeline(log)?;
+        drop(restore);
 
         // Post-copy hook.
         if let Some(hook) = &config.scheduling.post_copy_command

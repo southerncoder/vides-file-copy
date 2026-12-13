@@ -1,7 +1,7 @@
 //! What a job asks for that this build cannot do.
 
 use crate::config::JobConfig;
-use crate::policy::{AttributeFilter, ConcurrencyPolicy, LogFields, ProcessPriority};
+use crate::policy::{AttributeFilter, ConcurrencyPolicy, LogFields};
 
 /// `Err` refuses the job; `Ok` lists settings that will be ignored.
 pub fn validate(config: &JobConfig) -> Result<Vec<String>, String> {
@@ -38,9 +38,6 @@ pub fn validate(config: &JobConfig) -> Result<Vec<String>, String> {
     if concurrency.per_file_copy_threads != default.per_file_copy_threads {
         ignored.push("per-file copy threads");
     }
-    if concurrency.process_priority != ProcessPriority::Normal {
-        ignored.push("process priority");
-    }
     if cfg!(windows) && concurrency.file_copy_block_size != default.file_copy_block_size {
         ignored.push("block size");
     }
@@ -75,6 +72,7 @@ fn uses_attributes(config: &JobConfig) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::policy::ProcessPriority;
     use std::path::PathBuf;
 
     fn job() -> JobConfig {
@@ -115,6 +113,13 @@ mod tests {
     fn serialized_disk_access_is_applied() {
         let mut config = job();
         config.concurrency.serialize_disk_access = true;
+        assert_eq!(validate(&config), Ok(vec![]));
+    }
+
+    #[test]
+    fn process_priority_is_applied() {
+        let mut config = job();
+        config.concurrency.process_priority = ProcessPriority::BelowNormal;
         assert_eq!(validate(&config), Ok(vec![]));
     }
 

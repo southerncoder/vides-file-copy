@@ -106,7 +106,6 @@ These are accepted so that old commands keep running, but **have no effect**. Th
 |---|---|---|
 | `/TS` | `--search-threads` | Ignored |
 | `/TP` | `--file-threads` | Ignored |
-| `/PP` | `--priority` | Ignored |
 | `/FC` | `--block-size` | Ignored on Windows only |
 | `/CCD`, `/CLA` | `--check-created`, `--check-last-access` | Last write time is compared instead |
 | `/US` `/UD` `/UC` `/UPF` `/UPC` `/UPS` `/UFC` `/UCS` `/USC` `/USS` `/USD` `/UPR` `/UET` `/UE` | `--log-*`, `--error-log` | Ignored: every file is logged to the one log file |
