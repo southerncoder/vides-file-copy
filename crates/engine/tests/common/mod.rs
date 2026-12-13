@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use crossbeam_channel::Sender;
 use videscopy_domain::JobControl;
@@ -70,12 +70,20 @@ pub fn purge() -> CopyMode {
 pub enum Fault {
     FailCopy(&'static str),
     PanicCopy(&'static str),
+    /// Fail with an OS error code.
+    FailWithCode(&'static str, i32),
+    /// Another thread cancels the job just as this copy fails.
+    CancelThenFail(&'static str, Arc<OnceLock<Arc<JobControl>>>),
+    /// The job is cancelled and the copy is abandoned.
+    Interrupt(&'static str, Arc<OnceLock<Arc<JobControl>>>),
     /// An error worth retrying.
     Transient(&'static str),
     /// Report success after writing the wrong bytes.
     Corrupt(&'static str),
     /// Copy this file, then cancel the job.
     CancelAfter(&'static str, Arc<OnceLock<Arc<JobControl>>>),
+    /// While copying a file, change the time of the source copied before it.
+    TouchPrevious(Mutex<Option<PathBuf>>),
 }
 
 pub struct FaultAdapter {
@@ -89,6 +97,17 @@ impl FilesystemAdapter for FaultAdapter {
         match &self.fault {
             Fault::FailCopy(n) if name == *n => {
                 Err(FsError::io(dst.display(), std::io::Error::other("injected")))
+            }
+            Fault::FailWithCode(n, code) if name == *n => {
+                Err(FsError::io(dst.display(), std::io::Error::from_raw_os_error(*code)))
+            }
+            Fault::CancelThenFail(n, control) if name == *n => {
+                control.get().expect("control is set before run").cancel();
+                Err(FsError::io(dst.display(), std::io::Error::other("injected")))
+            }
+            Fault::Interrupt(n, control) if name == *n => {
+                control.get().expect("control is set before run").cancel();
+                Err(FsError::Cancelled)
             }
             Fault::PanicCopy(n) if name == *n => panic!("injected panic"),
             Fault::Transient(n) if name == *n => {
@@ -105,6 +124,13 @@ impl FilesystemAdapter for FaultAdapter {
                 let copied = self.inner.copy_file(src, dst, options);
                 control.get().expect("control is set before run").cancel();
                 copied
+            }
+            Fault::TouchPrevious(previous) => {
+                if let Some(previous) = previous.lock().unwrap().replace(src.to_path_buf()) {
+                    let file = fs::File::options().write(true).open(previous).unwrap();
+                    file.set_modified(std::time::SystemTime::UNIX_EPOCH).unwrap();
+                }
+                self.inner.copy_file(src, dst, options)
             }
             _ => self.inner.copy_file(src, dst, options),
         }

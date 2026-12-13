@@ -1,7 +1,7 @@
 ﻿use std::panic::{self, AssertUnwindSafe};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -10,20 +10,21 @@ use anyhow::{Context, Result};
 use crossbeam_channel::{bounded, Receiver};
 use tracing::{error, info, warn};
 
-use videscopy_domain::JobControl;
+use videscopy_domain::{ConcurrencyPolicy, JobControl, ProcessPriority};
 use videscopy_domain::config::JobConfig;
 use videscopy_domain::validate::validate;
 use videscopy_domain::policy::{CollisionPolicy, VerifyPolicy};
 use videscopy_fs_adapter::adapter::{CopyOptions, FilesystemAdapter, LocalAdapter};
 use videscopy_fs_adapter::FsError;
 use videscopy_fs_adapter::copy::stamp;
+use videscopy_fs_adapter::priority::{PriorityRestore, set_process_priority};
 use videscopy_fs_adapter::walk::WalkEntry;
 use videscopy_verify_log::verify::{verify_files, VerifyItem, VerifyResult};
 
 use crate::compare::should_copy;
 use crate::filter::{should_include_dir, should_include_file};
 use crate::paths::{LinkCheck, ensure_no_overlap, path_key, renamed_destination};
-use crate::joblog::JobLog;
+use crate::joblog::{JobLog, Totals};
 use crate::lock::DestinationLock;
 use crate::progress::{CopyOutcome, JobProgress};
 use crate::purge::{PurgeOutcome, purge_orphans};
@@ -59,6 +60,7 @@ pub struct CopyEngine {
     adapter: Arc<dyn FilesystemAdapter>,
     progress: Arc<JobProgress>,
     control: Arc<JobControl>,
+    warn_ignored_settings: bool,
 }
 
 impl CopyEngine {
@@ -75,7 +77,15 @@ impl CopyEngine {
             adapter,
             progress,
             control: Arc::default(),
+            warn_ignored_settings: true,
         }
+    }
+
+    /// Do not log the settings `run` ignores, or a refused priority, for a
+    /// caller that has already reported them. Settings it refuses still stop the job.
+    pub fn without_ignored_setting_warnings(mut self) -> Self {
+        self.warn_ignored_settings = false;
+        self
     }
 
     /// Return a clone of the shared progress counters for external observers.
@@ -109,8 +119,11 @@ impl CopyEngine {
     pub fn run(&self) -> Result<EngineResult> {
         let config = &self.config;
 
-        for warning in validate(config).map_err(anyhow::Error::msg)? {
-            warn!("{warning}");
+        let ignored = validate(config).map_err(anyhow::Error::msg)?;
+        if self.warn_ignored_settings {
+            for warning in ignored {
+                warn!("{warning}");
+            }
         }
 
         // A job that will be refused must not run the user's commands first.
@@ -153,6 +166,21 @@ impl CopyEngine {
 
         let log = JobLog::open(config)?.map(Arc::new);
 
+        // /PP — set here so the job's threads inherit it and the pre-copy hook
+        // does not. Unix may refuse to raise it again without privileges, and
+        // the post-copy hook then inherits a lowered niceness.
+        let priority = &config.concurrency.process_priority;
+        let restore = (!config.dry_run && *priority != ProcessPriority::Normal)
+            .then(PriorityRestore::new);
+        if restore.is_some()
+            && let Err(e) = set_process_priority(priority)
+        {
+            // A caller that reported the settings has already said this.
+            if self.warn_ignored_settings {
+                warn!("{e}");
+            }
+        }
+
         // /PRP — preprocess: walk sources first to compute accurate totals.
         if config.copy_mode.preprocess {
             self.run_preprocess();
@@ -160,6 +188,7 @@ impl CopyEngine {
 
         // Stage 1: walk + Stage 2: copy (pipelined via bounded channel).
         let result = self.run_pipeline(log)?;
+        drop(restore);
 
         // Post-copy hook.
         if let Some(hook) = &config.scheduling.post_copy_command
@@ -241,6 +270,7 @@ impl CopyEngine {
         let progress_for_walk = Arc::clone(&progress);
         let config_for_walk = Arc::clone(&config);
         let adapter_for_walk = Arc::clone(&adapter);
+        let log_for_walk = log.clone();
 
         let walk_handle = thread::spawn({
             let walk_tx = walk_tx.clone();
@@ -261,6 +291,9 @@ impl CopyEngine {
                         progress_for_walk.files_failed.fetch_add(1, Ordering::Relaxed);
                         progress_for_walk.push_completed(
                             path.display().to_string(), 0, CopyOutcome::Failed, None, None);
+                        if let Some(log) = &log_for_walk {
+                            log.other_failure(&path, None);
+                        }
                         complete = false;
                     }
                 }
@@ -279,6 +312,9 @@ impl CopyEngine {
         let control_for_router = Arc::clone(&control);
 
         let log_for_router = log.clone();
+        // One warning per job for file times that cannot be read.
+        let time_warned = Arc::new(AtomicBool::new(false));
+        let warned_for_router = Arc::clone(&time_warned);
         let router_handle = thread::spawn(move || {
             let filter = &config_for_router.filter;
             // Counterparts of filtered-out folders, which purge must not enter.
@@ -296,6 +332,8 @@ impl CopyEngine {
             // Failures behind a destination link. Purge never enters a link, so
             // unlike other failures these do not make it unsafe.
             let mut behind_links = 0u64;
+            // What the sources hold, for the log summary.
+            let mut seen = Totals::default();
 
             for entry in &walk_rx {
                 if !control_for_router.checkpoint() {
@@ -314,6 +352,7 @@ impl CopyEngine {
                         protected.insert(path_key(&dst));
                         continue;
                     }
+                    seen.source_dirs += 1;
                     if links.behind(&dst) {
                         behind_links += 1;
                         progress_for_router.files_failed.fetch_add(1, Ordering::Relaxed);
@@ -342,6 +381,8 @@ impl CopyEngine {
                 progress_for_router
                     .files_found
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                seen.source_files += 1;
+                seen.source_bytes += entry.size;
 
                 if config_for_router.copy_mode.dirs_only {
                     continue;
@@ -385,7 +426,7 @@ impl CopyEngine {
                         .get(&path_key(&dst))
                         .and_then(|&i| deferred[i].as_ref())
                         .map_or(dst.as_path(), |item| item.src.as_path());
-                    if !should_copy(&entry, against, &config_for_router.compare) {
+                    if !should_copy(&entry, against, &config_for_router.compare, &warned_for_router) {
                         progress_for_router.files_skipped.fetch_add(1, Ordering::Relaxed);
                         record(&progress_for_router, &entry.path, entry.size, CopyOutcome::Skipped);
                         continue;
@@ -408,6 +449,9 @@ impl CopyEngine {
                                        "collision: aborting job");
                                 progress_for_router.files_failed.fetch_add(1, Ordering::Relaxed);
                                 record(&progress_for_router, &entry.path, entry.size, CopyOutcome::Failed);
+                                if let Some(log) = &log_for_router {
+                                    log.other_failure(&entry.path, Some(&dst));
+                                }
                                 control_for_router.cancel();
                                 break;
                             }
@@ -445,13 +489,13 @@ impl CopyEngine {
                 }
             }
             drop(work_tx_clone);
-            (protected, behind_links)
+            (protected, behind_links, seen)
         });
 
         drop(work_tx);
 
         // ── Stage 2: Copy workers ─────────────────────────────────────────────
-        let copy_threads = config.concurrency.directory_copy_threads.max(1) as usize;
+        let copy_threads = copy_workers(&config.concurrency);
         let copy_options = copy_options(&config);
         // A move deletes the source, so it always verifies first.
         let need_verify = !matches!(config.verify, VerifyPolicy::None)
@@ -473,6 +517,7 @@ impl CopyEngine {
             let retry_count = config.error.retry_count;
             let retry_interval = config.error.retry_interval_secs;
             let compare = compare_policy.clone();
+            let warned = Arc::clone(&time_warned);
             let control = Arc::clone(&control);
             let fatal_codes = config.error.fatal_error_codes.clone();
 
@@ -493,7 +538,7 @@ impl CopyEngine {
                         modified_secs: item.modified_secs,
                         file_attributes: item.file_attributes,
                     };
-                    if !should_copy(&src_entry, &item.dst, &compare) {
+                    if !should_copy(&src_entry, &item.dst, &compare, &warned) {
                         progress
                             .files_skipped
                             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -524,7 +569,7 @@ impl CopyEngine {
                     // Only cancel cleanup reads this, so only it pays for the lookup.
                     let created = delete_on_cancel && is_absent(&item.dst);
 
-                    let ok = copy_with_retry(
+                    let attempt = copy_with_retry(
                         worker_id,
                         &item,
                         &*adapter,
@@ -540,9 +585,10 @@ impl CopyEngine {
                     // Remove from active queue and record in history.
                     progress.pop_active(worker_id, &item.src);
                     // A file interrupted by cancel neither failed nor finished.
-                    if !ok && !dry_run && control.is_cancelled() {
+                    if attempt == Attempt::Interrupted {
                         break;
                     }
+                    let ok = attempt == Attempt::Copied;
                     let name = item.src.file_name()
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_default();
@@ -629,7 +675,7 @@ impl CopyEngine {
         if need_purge {
             // A partial expected set would mark good files as orphans.
             match &routed {
-                Ok((protected, behind_links))
+                Ok((protected, behind_links, _))
                     if walk_complete
                         && progress.files_failed.load(Ordering::Relaxed) == *behind_links
                         && !self.control.is_cancelled() =>
@@ -646,7 +692,12 @@ impl CopyEngine {
                             log.file("purged", path, None, 0);
                         }
                     }
-                    progress.files_failed.fetch_add(purged.failed, Ordering::Relaxed);
+                    if let Some(log) = &log {
+                        for path in &purged.failed {
+                            log.other_failure(path, None);
+                        }
+                    }
+                    progress.files_failed.fetch_add(purged.failed.len() as u64, Ordering::Relaxed);
                 }
                 _ => warn!("purge skipped: the job did not finish cleanly"),
             }
@@ -683,11 +734,19 @@ impl CopyEngine {
                             detail = %m.detail,
                             "verify mismatch"
                         );
+                        if let Some(log) = &log {
+                            log.other_failure(&m.source, Some(&m.destination));
+                        }
                     }
                     Some(r)
                 }
                 Err(e) => {
                     error!(error = %e, "verify pass failed");
+                    if let Some(log) = &log {
+                        for item in &items {
+                            log.other_failure(&item.source, Some(&item.destination));
+                        }
+                    }
                     progress.files_failed.fetch_add(items.len() as u64, Ordering::Relaxed);
                     None
                 }
@@ -703,11 +762,17 @@ impl CopyEngine {
                 for (src, copied) in moved_candidates.iter().filter(|(src, _)| !bad.contains(src)) {
                     if stamp(src) != *copied {
                         warn!(path = %src.display(), "move: source changed after copy; keeping it");
+                        if let Some(log) = &log {
+                            log.other_failure(src, None);
+                        }
                         progress.files_failed.fetch_add(1, Ordering::Relaxed);
                         continue;
                     }
                     if let Err(e) = std::fs::remove_file(src) {
                         warn!(path = %src.display(), error = %e, "move: failed to delete source file");
+                        if let Some(log) = &log {
+                            log.other_failure(src, None);
+                        }
                         // The move is incomplete, so the job did not succeed.
                         progress.files_failed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     }
@@ -726,14 +791,16 @@ impl CopyEngine {
         };
 
         if let Some(log) = &log {
-            log.summary(format!(
-                "copied={} skipped={} failed={} purged={} bytes={}",
-                result.files_copied,
-                result.files_skipped,
-                result.files_failed,
-                result.files_purged,
-                result.bytes_copied,
-            ));
+            let seen = routed.map(|(_, _, seen)| seen).unwrap_or_default();
+            log.summary(&Totals {
+                copied: result.files_copied,
+                skipped: result.files_skipped,
+                failed: result.files_failed,
+                purged: result.files_purged,
+                bytes: result.bytes_copied,
+                purged_bytes: purged.bytes,
+                ..seen
+            });
         }
 
         info!(
@@ -801,6 +868,15 @@ fn map_to_destination(src: &Path, config: &JobConfig) -> PathBuf {
     }
 }
 
+/// How many files are copied at once. /SZ allows only one.
+fn copy_workers(concurrency: &ConcurrencyPolicy) -> usize {
+    if concurrency.serialize_disk_access {
+        1
+    } else {
+        concurrency.directory_copy_threads.max(1) as usize
+    }
+}
+
 /// The per-file options a job copies with.
 pub fn copy_options(config: &JobConfig) -> CopyOptions {
     CopyOptions {
@@ -821,7 +897,18 @@ pub fn copy_options(config: &JobConfig) -> CopyOptions {
     }
 }
 
-/// Copy a single work item with retry logic.  Returns `true` on success.
+/// How copying one file ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Attempt {
+    Copied,
+    /// The copy failed and has been counted, even if the job is now cancelled.
+    Failed,
+    /// Cancel stopped the copy: it neither failed nor finished.
+    Interrupted,
+    DryRun,
+}
+
+/// Copy a single work item with retry logic.
 ///
 /// If a non-transient I/O error carries an OS code listed in
 /// `fatal_error_codes`, the `cancelled` flag is set so all workers stop.
@@ -837,13 +924,13 @@ fn copy_with_retry(
     retry_interval_secs: u32,
     control: &JobControl,
     fatal_error_codes: &[i32],
-) -> bool {
+) -> Attempt {
     use std::sync::atomic::Ordering;
 
     if dry_run {
         info!(worker_id, src = %item.src.display(), dst = %item.dst.display(), "dry-run: would copy");
         progress.files_skipped.fetch_add(1, Ordering::Relaxed);
-        return false;
+        return Attempt::DryRun;
     }
 
     let mut attempts = 0u32;
@@ -866,9 +953,9 @@ fn copy_with_retry(
                 }
                 progress.files_copied.fetch_add(1, Ordering::Relaxed);
                 progress.bytes_copied.fetch_add(bytes, Ordering::Relaxed);
-                return true;
+                return Attempt::Copied;
             }
-            Err(FsError::Cancelled) => return false,
+            Err(FsError::Cancelled) => return Attempt::Interrupted,
             Err(e) if e.is_transient() && attempts < retry_count => {
                 attempts += 1;
                 warn!(
@@ -879,7 +966,7 @@ fn copy_with_retry(
                     "transient error; retrying"
                 );
                 if !control.sleep(Duration::from_secs(retry_interval_secs as u64)) {
-                    return false;
+                    return Attempt::Interrupted;
                 }
             }
             Err(e) => {
@@ -900,7 +987,7 @@ fn copy_with_retry(
                         control.cancel();
                     }
                 progress.files_failed.fetch_add(1, Ordering::Relaxed);
-                return false;
+                return Attempt::Failed;
             }
         }
     }
@@ -972,7 +1059,16 @@ pub fn substitute_hook_tokens(
 
 #[cfg(test)]
 mod tests {
-    use super::{is_absent, substitute_hook_tokens};
+    use super::{copy_workers, is_absent, substitute_hook_tokens};
+    use videscopy_domain::ConcurrencyPolicy;
+
+    #[test]
+    fn serialized_disk_access_copies_one_file_at_a_time() {
+        let mut policy = ConcurrencyPolicy { directory_copy_threads: 8, ..Default::default() };
+        assert_eq!(copy_workers(&policy), 8);
+        policy.serialize_disk_access = true;
+        assert_eq!(copy_workers(&policy), 1);
+    }
 
     #[test]
     fn only_not_found_means_nothing_is_there() {

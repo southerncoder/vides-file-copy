@@ -95,45 +95,69 @@ Run `videscopy copy --help` for every option. The exit code is non-zero when a j
 
 ### Platform notes
 
-- `--no-cache` and `--copy-security` are Windows only and are refused elsewhere.
+- `--copy-security` is Windows only and is refused elsewhere. `--no-cache` is Windows only and is ignored elsewhere, with a warning.
 - On Linux and macOS, symbolic links are recreated as links. On Windows, links and junctions in a source are skipped.
+- On Linux and macOS only the read-only and hidden attributes exist. Read-only means the owner cannot write; hidden means the name starts with a dot. Both work for including and excluding files and folders and for `/FAD`. `/+R` removes every write bit and `/-R` gives the owner write. Hidden cannot be set or cleared. Every other attribute option is refused.
+- Permissions are always copied on Linux and macOS, with or without `/CA`.
 
-## Ignored and unsupported options
+### Option notes
 
-These are accepted so that old commands keep running, but **have no effect**. The job prints a warning.
+- Attribute excludes (`/EF*`, `/ED*`) do not protect files that exist only in the destination: `/P` still removes them. To keep them, exclude by name, for example `/FED ".*"` for dot folders or `/FEF ".*"` for dot files. Keep the quotes, or a Unix shell expands the pattern.
+- `/SC` sets how many found files may wait to be copied.
+- `/SZ` copies one file at a time, whatever `/TD` says.
+- `/PP` sets the process priority (`idle`, `below-normal`, `normal`, `above-normal`, `high`, `realtime`, or `0` to `5`). Raising it usually needs privileges. A refused priority gives a warning and the job runs anyway; on Windows, `realtime` without administrator rights runs at `high`.
+- Copies keep the source's timestamps only with `/CT`.
+- `/CCD`, `/CLA` and `/CLW` only change what `/TSS`, `/TSD` or `/TSU` compare, and warn without one of them. Copies do not keep the creation time, and Windows copies do not keep the access time either, so later runs compare against the times of the copy.
+- Selecting `/CCD` or `/CLA` without `/CLW` means the last write time is no longer compared, so an updated file can be left stale.
+- `/CLA` compares the access times found before the job reads each file. Copying and `/V` read files, which can change those times, so a later run may copy them again.
+- Log field options (`/US` `/UD` `/UC` `/UPF` `/UPC` `/UPS` `/UFC` `/UCS` `/USC` `/USS` `/USD` `/UPR` `/UET` `/UE`) need a log file (`/QP`) and warn without one. With none, every file is logged. With any, the log holds only what is selected: copied (`/UC`), purged (`/UPF`) and failed (`/UE`) files, and the chosen counts in the summary; skipped files are left out. `/US` and `/UD` on their own keep every record and only choose which paths it shows. Failures are reported on the console and in the exit code either way.
 
-| Legacy flag | Option | What happens |
-|---|---|---|
-| `/TS` | `--search-threads` | Ignored |
-| `/TP` | `--file-threads` | Ignored |
-| `/SZ` | `--serialize-io` | Ignored |
-| `/PP` | `--priority` | Ignored |
-| `/FC` | `--block-size` | Ignored on Windows only |
-| `/CCD`, `/CLA` | `--check-created`, `--check-last-access` | Last write time is compared instead |
-| `/US` `/UD` `/UC` `/UPF` `/UPC` `/UPS` `/UFC` `/UCS` `/USC` `/USS` `/USD` `/UPR` `/UET` `/UE` | `--log-*`, `--error-log` | Ignored: every file is logged to the one log file |
+## Option status
 
-An unrecognised `/FLAG` is skipped with a note.
+Before a job starts, `copy` and `profile save` print one line to stderr for each option typed, in the order typed:
 
-These are **ignored without a warning on Linux and macOS**:
+```text
+ok      /P (--purge)
+warning /TS (--search-threads): no longer supported, ignored
+error   /EA: FTP is not supported
+```
 
-| Legacy flag | Option | What happens |
-|---|---|---|
-| `/CA` | `--copy-attrs` | Ignored (Unix permissions are always copied) |
-| `/+R` `/-R` `/+H` `/-H` and the rest | `--set-*`, `--clear-*` | Ignored |
-| `/FAD` | `--copy-if-attrs-diff` | Never matches, so existing files are not replaced on its account |
-| `/EF*`, `/ED*` | `--exclude-hidden` and the other attribute excludes | Nothing is excluded |
-| `/IF*`, `/ID*` (attribute forms) | `--include-hidden` and the other attribute includes | Nothing matches, so nothing is copied |
-
-These are **refused** and the job does not start:
-
-| Legacy flag | What is refused |
+| Status | Meaning |
 |---|---|
-| `/EA` | FTP |
-| `/CSSD`, `/CDSD` | Comparing security settings |
-| `/CSA` | Copying security settings, on Linux and macOS |
-| `/NC` | Bypassing the system cache, on Linux and macOS |
+| `ok` | Applied as asked |
+| `warning` | Ignored or without effect; the same files are still copied, removed and changed |
+| `error` | It would change which files are copied, removed or changed. Nothing is copied and the exit code is non-zero |
 
-Two translations differ from what you might expect: `/CNF` turns off the log file, and `/T` means wait for the source.
+`--quiet` hides the `ok` lines only. An unknown flag is an error. `profile run` takes no copy options; its one option, `--allow-hooks`, prints an `ok` line. It still refuses a saved setting this system cannot apply.
+
+These give a **warning**:
+
+| Legacy flag | Option | When |
+|---|---|---|
+| `/TS` | `--search-threads` | Always |
+| `/TP` | `--file-threads` | Always |
+| `/CNF` | none | Always; the log file is written as usual |
+| `/FC` | `--block-size` | On Windows |
+| `/NC` | `--no-cache` | On Linux and macOS |
+| `/PP` | `--priority` | The priority is refused |
+| `/CCD` `/CLA` `/CLW` | `--check-created`, `--check-last-access`, `--check-last-write` | Without `/TSS`, `/TSD` or `/TSU` |
+| `/US` and the other log fields | `--log-source-path` and the rest | Without `/QP` |
+
+These give an **error**:
+
+| Legacy flag | Option | When |
+|---|---|---|
+| `/EA` | none (FTP) | Always |
+| `/CSSD` `/CDSD` | `--security-same-skip`, `--security-diff-copy` | Always |
+| `/CSA` `/CSD` `/CSG` `/CSO` `/CSS` | `--copy-security` and its parts | On Linux and macOS |
+| `/IFS` `/IFA` `/IFC` `/IFI` `/IFE` `/IFT` `/IFO` `/IDS` `/IDA` | `--include-system` and the other includes | On Linux and macOS |
+| `/EFS` `/EFA` `/EFC` `/EFI` `/EFE` `/EFT` `/EFO` `/EDS` `/EDA` | `--exclude-system` and the other excludes | On Linux and macOS |
+| `/+H` `/-H` `/+S` `/-S` `/+A` `/-A` `/+T` `/-T` | `--set-hidden`, `--clear-hidden` and the rest | On Linux and macOS |
+| A flag missing its value, or an unknown `/FLAG` | | Always |
+
+Everything else is `ok`. Some combinations are refused after these lines, with a message of their own: on Windows, `/CSA` needs at least one of `/CSD` `/CSG` `/CSO` `/CSS`.
+
+One translation differs from what you might expect: `/T` means wait for the source.
 
 ## Project layout
 

@@ -119,7 +119,7 @@ pub struct Cli {
     #[arg(long = "file-threads", value_name = "N", default_value = "1")]
     pub file_threads: u32,
 
-    /// /SZ — serialize all disk I/O to a single stream (reduces seek thrash).
+    /// /SZ — copy one file at a time (reduces seek thrash).
     #[arg(long = "serialize-io")]
     pub serialize_io: bool,
 
@@ -432,8 +432,9 @@ pub struct Cli {
     #[arg(long = "no-log", conflicts_with_all = ["log_overwrite", "log_file"])]
     pub no_log: bool,
 
-    /// /UE — write errors to a separate error log file alongside the main log.
-    #[arg(long = "error-log", requires = "log_file")]
+    /// /UE — log failed files. Like the other log field options below, it
+    /// narrows the log to what is selected.
+    #[arg(long = "error-log")]
     pub error_log: bool,
 
     // Log field selection flags (F-LOG-07) ─────────────────────────────────

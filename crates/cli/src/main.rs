@@ -1,10 +1,11 @@
 ﻿use anyhow::Result;
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 
 mod args;
 mod compat;
 mod init;
 mod profile;
+mod report;
 
 /// VidesCopy — high-performance parallel file copy utility.
 #[derive(Debug, Parser)]
@@ -70,7 +71,9 @@ fn run_copy(cli: args::Cli) -> Result<()> {
     init::setup_tracing(verbose, quiet);
 
     let config = cli.into_job_config()?;
-    let engine = videscopy_engine::engine::CopyEngine::new(config.into_arc());
+    // Each typed option already has its own line.
+    let engine = videscopy_engine::engine::CopyEngine::new(config.into_arc())
+        .without_ignored_setting_warnings();
 
     let result = if show_progress {
         run_with_progress(engine, preprocess)?
@@ -175,6 +178,23 @@ fn fmt_bytes(bytes: u64) -> String {
     }
 }
 
+/// Option lines for the subcommand that accepted `args`.
+fn modern_lines(
+    matches: &clap::ArgMatches,
+    args: &[std::ffi::OsString],
+) -> Vec<(report::Status, String)> {
+    let mut command = &App::command();
+    let mut matches = matches;
+    while let Some((name, sub_matches)) = matches.subcommand() {
+        let Some(sub_command) = command.find_subcommand(name) else {
+            break;
+        };
+        command = sub_command;
+        matches = sub_matches;
+    }
+    report::modern_lines(command, args, cfg!(windows))
+}
+
 fn main() -> Result<()> {
     // Parsing this many options overflows the 1 MiB main thread of a Windows
     // debug build, so the work runs on a thread with a larger stack.
@@ -188,18 +208,67 @@ fn cli() -> Result<()> {
     // #6.61 — Legacy compatibility mode: detect flat-flag invocations that
     // predate the modern subcommand structure and translate them on the fly.
     let translated;
-    let effective_args: &[std::ffi::OsString] = if compat::is_legacy(&raw_args) {
+    let (effective_args, legacy): (&[std::ffi::OsString], _) = if compat::is_legacy(&raw_args) {
         eprintln!(
             "DEPRECATION: legacy RichCopy flag syntax detected. \
              Please migrate to: videscopy copy <SOURCE> --destination <DEST> [OPTIONS]\n"
         );
         translated = compat::translate(&raw_args).map_err(|e| anyhow::anyhow!(e))?;
-        &translated
+        (&translated.args, Some(&translated.typed))
     } else {
-        &raw_args
+        (&raw_args, None)
     };
+    let legacy = legacy.map(|typed| report::legacy_lines(typed, cfg!(windows)));
 
-    let app = App::parse_from(effective_args);
+    let matches = match App::command().try_get_matches_from(effective_args) {
+        Ok(matches) => matches,
+        Err(error) => {
+            // The parser never saw the refused legacy flags, so name them first.
+            let mut refused = legacy.unwrap_or_default();
+            refused.retain(|(status, _)| matches!(status, report::Status::Error(_)));
+            // --help and --version exit 0, which would hide an error line.
+            if report::print(&refused, false) && error.exit_code() == 0 {
+                error.print()?;
+                std::process::exit(1);
+            }
+            error.exit();
+        }
+    };
+    let app = App::from_arg_matches(&matches)?;
+
+    // Every typed option is reported before anything runs.
+    let mut lines = legacy.unwrap_or_else(|| modern_lines(&matches, effective_args));
+    // The copy options typed for this command; `profile run` takes none.
+    let options = match &app.command {
+        Command::Copy { opts } => Some(opts),
+        Command::Profile {
+            action: ProfileAction::Save { opts, .. },
+        } => Some(opts),
+        Command::Profile { .. } => None,
+    };
+    if let Some(opts) = options {
+        if let Err(why) = videscopy_fs_adapter::priority::probe_priority(&opts.priority) {
+            report::downgrade(&mut lines, "--priority", why);
+        }
+        if !(opts.copy_if_ts_same || opts.copy_if_ts_diff || opts.copy_if_src_newer) {
+            for long in ["--check-created", "--check-last-access", "--check-last-write"] {
+                report::downgrade(&mut lines, long, "has no effect without /TSS, /TSD or /TSU");
+            }
+        }
+        if opts.log_file.is_none() {
+            for long in [
+                "--error-log", "--log-source-path", "--log-dest-path", "--log-copied",
+                "--log-purged-list", "--log-purged-count", "--log-purged-size",
+                "--log-copied-count", "--log-copied-size", "--log-src-count", "--log-src-size",
+                "--log-src-dirs", "--log-perf", "--log-elapsed",
+            ] {
+                report::downgrade(&mut lines, long, "has no effect without /QP");
+            }
+        }
+    }
+    if report::print(&lines, options.is_some_and(|opts| opts.quiet)) {
+        std::process::exit(1);
+    }
 
     match app.command {
         Command::Copy { opts } => {

@@ -13,6 +13,36 @@
 
 use std::ffi::OsString;
 
+use clap::CommandFactory;
+
+use crate::args::Cli;
+use crate::report::{self, Status};
+
+/// A flag as typed in a legacy command line.
+#[derive(Debug, PartialEq)]
+pub struct Typed {
+    /// The spelling typed.
+    pub token: String,
+    /// The modern flag it stands for, when it is a legacy flag that has one.
+    pub long: Option<&'static str>,
+    /// Set when the flag's status does not come from the status table.
+    pub problem: Option<Status>,
+}
+
+/// The result of translating a legacy command line.
+#[derive(Debug)]
+pub struct Translated {
+    /// Arguments in the modern subcommand form.
+    pub args: Vec<OsString>,
+    /// Every flag, in typed order.
+    pub typed: Vec<Typed>,
+}
+
+/// Flags with no modern counterpart: `/CNF` (ignored), `/EA` (FTP account,
+/// takes a value), `/L` (written before `/SD`, which does the work) and `/QA`
+/// (append to the log, which is the default).
+const UNTRANSLATED: &[&str] = &["/CNF", "/EA", "/L", "/QA"];
+
 /// Recognized first-level subcommands — anything NOT in this list triggers
 /// legacy-mode detection.
 const SUBCOMMANDS: &[&str] = &["copy", "profile", "help", "--help", "-h",
@@ -38,7 +68,6 @@ const VALUE_FLAGS: &[(&str, &str)] = &[
     ("/FID",  "--include-dirs"),
     ("/FEF",  "--exclude-files"),
     ("/FED",  "--exclude-dirs"),
-    ("/EA",   "--ftp-account"),  // V2, accepted and ignored
     // Log field: /UE takes no value in legacy mode — treated as boolean below
 ];
 
@@ -131,9 +160,13 @@ const BOOL_FLAGS: &[(&str, &str)] = &[
     ("/-S",   "--clear-system"),
     ("/-A",   "--clear-archive"),
     ("/-T",   "--clear-temporary"),
-    // Suppress error dialogs — no-op, accepted and ignored.
-    ("/CNF",  "--no-log"),  // closest available; suppresses console output
 ];
+
+/// Every translated flag with its modern spelling.
+#[cfg(test)]
+pub fn legacy_flags() -> impl Iterator<Item = (&'static str, &'static str)> {
+    VALUE_FLAGS.iter().chain(BOOL_FLAGS).copied()
+}
 
 /// Returns `true` when `args` look like a legacy invocation.
 ///
@@ -148,15 +181,39 @@ pub fn is_legacy(args: &[OsString]) -> bool {
     }
 }
 
+/// Whether `token` is a flag, and so cannot be the value of the flag before it.
+/// A lone leading `/` is not enough: Unix paths start with one.
+fn is_flag(command: &clap::Command, token: &OsString) -> bool {
+    let token = token.to_string_lossy();
+    // `-h` and `-V` are clap's own and are not listed among the arguments.
+    token.starts_with("--")
+        || token == "-h"
+        || token == "-V"
+        || !report::named_by(command, &token).is_empty()
+        || UNTRANSLATED
+            .iter()
+            .copied()
+            .chain(VALUE_FLAGS.iter().chain(BOOL_FLAGS).map(|&(legacy, _)| legacy))
+            .any(|legacy| token.eq_ignore_ascii_case(legacy))
+}
+
+fn lookup(table: &[(&str, &'static str)], token: &str) -> Option<&'static str> {
+    table
+        .iter()
+        .find(|(legacy, _)| token.eq_ignore_ascii_case(legacy))
+        .map(|&(_, modern)| modern)
+}
+
 /// Translate legacy-style `args` into the modern subcommand form.
 ///
-/// Returns the translated argument vector suitable for passing to
-/// `App::parse_from()`.  The caller must print the deprecation notice.
+/// A flag that cannot be honoured is left out of the arguments and recorded
+/// with its `problem`; the caller reports it.  The caller must also print the
+/// deprecation notice.
 ///
 /// # Errors
 /// Returns `Err` if the first two positional arguments are missing (source
 /// and destination are both required in legacy mode).
-pub fn translate(args: &[OsString]) -> Result<Vec<OsString>, String> {
+pub fn translate(args: &[OsString]) -> Result<Translated, String> {
     // args[0] = binary name, args[1] = source, args[2] = destination, rest = flags.
     if args.len() < 3 {
         return Err(
@@ -168,7 +225,6 @@ pub fn translate(args: &[OsString]) -> Result<Vec<OsString>, String> {
     let binary  = args[0].clone();
     let source  = args[1].clone();
     let dest    = args[2].clone();
-    let rest    = &args[3..];
 
     let mut out: Vec<OsString> = vec![
         binary,
@@ -177,46 +233,57 @@ pub fn translate(args: &[OsString]) -> Result<Vec<OsString>, String> {
         OsString::from("--destination"),
         dest,
     ];
+    let mut typed = Vec::new();
+    let command = Cli::command();
+    let is_value = |next: &&OsString| !is_flag(&command, next);
 
-    let mut i = 0;
-    while i < rest.len() {
-        let token = rest[i].to_string_lossy().to_ascii_uppercase();
-
-        // /QA asks for the default (append), so it translates to nothing.
-        if token == "/QA" {
-            i += 1;
-            continue;
+    let mut rest = args[3..].iter().peekable();
+    while let Some(arg) = rest.next() {
+        let token = arg.to_string_lossy().into_owned();
+        // Everything after `--` is a source to clap, so no flag is applied.
+        if token == "--" {
+            out.push(arg.clone());
+            out.extend(rest.cloned());
+            break;
         }
+        let mut long = None;
+        let mut problem = None;
 
-        // Check value-consuming flags first (case-insensitive comparison).
-        if let Some(&(_, modern)) = VALUE_FLAGS
-            .iter()
-            .find(|(leg, _)| token == leg.to_ascii_uppercase())
-        {
-            out.push(OsString::from(modern));
-            i += 1;
-            if i < rest.len() {
-                out.push(rest[i].clone());
+        if let Some(modern) = lookup(VALUE_FLAGS, &token) {
+            long = Some(modern);
+            match rest.next_if(is_value) {
+                Some(value) => out.extend([OsString::from(modern), value.clone()]),
+                None => problem = Some(Status::Error("needs a value")),
             }
-        } else if let Some(&(_, modern)) = BOOL_FLAGS
-            .iter()
-            .find(|(leg, _)| token == leg.to_ascii_uppercase())
-        {
+        } else if let Some(modern) = lookup(BOOL_FLAGS, &token) {
+            long = Some(modern);
             out.push(OsString::from(modern));
+        } else if token.eq_ignore_ascii_case("/EA") {
+            rest.next_if(is_value);
+            problem = Some(Status::Error("FTP is not supported"));
+        } else if token.eq_ignore_ascii_case("/CNF") {
+            problem = Some(Status::Warning("no longer supported, ignored"));
+        } else if token.eq_ignore_ascii_case("/QA") || token.eq_ignore_ascii_case("/L") {
+            // Nothing to add.
         } else if token.starts_with('/') {
-            // Unknown legacy slash-flag: skip it with a notice.  Passing it
-            // through would cause clap to treat it as a positional source
-            // path, which is always wrong.
-            eprintln!("note: ignoring unrecognised legacy flag: {}", rest[i].to_string_lossy());
+            // Passed through, clap would take it for another source path.
+            problem = Some(Status::Error("unknown option"));
         } else {
-            // Not a slash-flag at all — pass through unchanged.
-            out.push(rest[i].clone());
+            // A modern flag, a value or a source: clap's business.
+            out.push(arg.clone());
+            if !token.starts_with('-') {
+                continue;
+            }
+            // Its value goes with it, even one that starts with `/`.
+            if report::takes_next_value(&command, &token) {
+                out.extend(rest.next_if(is_value).cloned());
+            }
         }
 
-        i += 1;
+        typed.push(Typed { token, long, problem });
     }
 
-    Ok(out)
+    Ok(Translated { args: out, typed })
 }
 
 #[cfg(test)]
@@ -229,6 +296,10 @@ mod tests {
 
     fn args(v: &[&str]) -> Vec<OsString> {
         v.iter().map(|s| os(s)).collect()
+    }
+
+    fn typed(token: &str, long: Option<&'static str>, problem: Option<Status>) -> Typed {
+        Typed { token: token.to_owned(), long, problem }
     }
 
     #[test]
@@ -250,7 +321,7 @@ mod tests {
     #[test]
     fn translate_basic_purge() {
         let translated = translate(&args(&["richcopy", r"C:\src", r"D:\dst", "/P"])).unwrap();
-        let s: Vec<String> = translated.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        let s: Vec<String> = translated.args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(s, vec!["richcopy", "copy", r"C:\src",
                            "--destination", r"D:\dst", "--purge"]);
     }
@@ -258,7 +329,7 @@ mod tests {
     #[test]
     fn translate_value_flag_threads() {
         let translated = translate(&args(&["richcopy", r"C:\src", r"D:\dst", "/TD", "8"])).unwrap();
-        let s: Vec<String> = translated.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        let s: Vec<String> = translated.args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(s, vec!["richcopy", "copy", r"C:\src",
                            "--destination", r"D:\dst", "--threads", "8"]);
     }
@@ -269,7 +340,7 @@ mod tests {
             "richcopy", r"C:\src", r"D:\dst",
             "/P", "/CT", "/TD", "4", "/NC",
         ])).unwrap();
-        let s: Vec<String> = translated.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        let s: Vec<String> = translated.args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(s, vec![
             "richcopy", "copy", r"C:\src", "--destination", r"D:\dst",
             "--purge", "--copy-timestamps", "--threads", "4", "--no-cache",
@@ -280,7 +351,7 @@ mod tests {
     fn translate_case_insensitive() {
         // Legacy flags may appear in any case in scripts.
         let translated = translate(&args(&["richcopy", r"C:\src", r"D:\dst", "/p", "/ct"])).unwrap();
-        let s: Vec<String> = translated.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        let s: Vec<String> = translated.args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(s, vec!["richcopy", "copy", r"C:\src",
                            "--destination", r"D:\dst", "--purge", "--copy-timestamps"]);
     }
@@ -289,7 +360,148 @@ mod tests {
     fn translate_qa_appends_to_log() {
         // Append is the default, so /QA adds no option.
         let translated = translate(&args(&["richcopy", r"C:\src", r"D:\dst", "/qa"])).unwrap();
-        assert_eq!(translated, args(&["richcopy", "copy", r"C:\src", "--destination", r"D:\dst"]));
+        assert_eq!(translated.args, args(&["richcopy", "copy", r"C:\src", "--destination", r"D:\dst"]));
+    }
+
+    fn legacy(rest: &[&str]) -> Translated {
+        let mut all = args(&["richcopy", r"C:\src", r"D:\dst"]);
+        all.extend(args(rest));
+        translate(&all).unwrap()
+    }
+
+    /// The translated arguments after `copy <source> --destination <dest>`.
+    fn options(translated: &Translated) -> Vec<OsString> {
+        translated.args[5..].to_vec()
+    }
+
+    #[test]
+    fn unknown_flag_is_an_error() {
+        let t = legacy(&["/ZZ"]);
+        assert_eq!(t.typed, [typed("/ZZ", None, Some(Status::Error("unknown option")))]);
+        assert!(options(&t).is_empty());
+    }
+
+    #[test]
+    fn value_flag_without_a_value_is_an_error() {
+        let missing = Some(Status::Error("needs a value"));
+
+        let t = legacy(&["/td"]);
+        assert_eq!(t.typed, [typed("/td", Some("--threads"), missing.clone())]);
+        assert!(options(&t).is_empty());
+
+        for next in ["/P", "/qa", "/EA", "--verify"] {
+            let t = legacy(&["/TD", next]);
+            assert_eq!(t.typed[0], typed("/TD", Some("--threads"), missing.clone()), "{next}");
+            assert_eq!(t.typed.len(), 2, "{next}");
+        }
+        assert_eq!(options(&legacy(&["/TD", "/P"])), args(&["--purge"]));
+    }
+
+    #[test]
+    fn ftp_is_an_error_and_takes_its_value() {
+        let t = legacy(&["/EA", "x", "/P"]);
+        assert_eq!(
+            t.typed[0],
+            typed("/EA", None, Some(Status::Error("FTP is not supported")))
+        );
+        assert_eq!(options(&t), args(&["--purge"]));
+        assert_eq!(options(&legacy(&["/EA", "/P"])), args(&["--purge"]));
+    }
+
+    #[test]
+    fn cnf_warns_and_leaves_the_log_on() {
+        let t = legacy(&["/CNF"]);
+        assert_eq!(
+            t.typed,
+            [typed("/CNF", None, Some(Status::Warning("no longer supported, ignored")))]
+        );
+        assert!(options(&t).is_empty());
+    }
+
+    #[test]
+    fn qa_is_recorded_and_adds_nothing() {
+        let t = legacy(&["/QA"]);
+        assert_eq!(t.typed, [typed("/QA", None, None)]);
+        assert!(options(&t).is_empty());
+    }
+
+    #[test]
+    fn unix_path_value_is_kept() {
+        let t = legacy(&["/QP", "/var/log/x.log"]);
+        assert_eq!(t.typed, [typed("/QP", Some("--log-file"), None)]);
+        assert_eq!(options(&t), args(&["--log-file", "/var/log/x.log"]));
+    }
+
+    #[test]
+    fn modern_flags_are_recorded_and_their_values_are_not() {
+        let t = legacy(&["--threads", "2", "--verify"]);
+        assert_eq!(
+            t.typed,
+            [typed("--threads", None, None), typed("--verify", None, None)]
+        );
+        assert_eq!(options(&t), args(&["--threads", "2", "--verify"]));
+    }
+
+    #[test]
+    fn a_short_flag_is_not_a_value() {
+        for short in ["-n", "-nP", "-h", "-V"] {
+            let t = legacy(&["/TD", short]);
+            assert_eq!(
+                t.typed[0],
+                typed("/TD", Some("--threads"), Some(Status::Error("needs a value"))),
+                "{short}"
+            );
+            assert_eq!(t.typed[1], typed(short, None, None), "{short}");
+            assert_eq!(options(&t), args(&[short]), "{short}");
+
+            let t = legacy(&["/EA", short]);
+            assert_eq!(t.typed[1], typed(short, None, None), "{short}");
+            assert_eq!(options(&t), args(&[short]), "{short}");
+        }
+    }
+
+    #[test]
+    fn nothing_after_the_terminator_is_translated_or_recorded() {
+        let t = legacy(&["/CT", "--", "/P", "--verify", "/ZZ"]);
+        assert_eq!(t.typed, [typed("/CT", Some("--copy-timestamps"), None)]);
+        assert_eq!(
+            options(&t),
+            args(&["--copy-timestamps", "--", "/P", "--verify", "/ZZ"])
+        );
+    }
+
+    #[test]
+    fn a_modern_option_keeps_its_path_value() {
+        for flag in ["--log-file", "-nd"] {
+            let t = legacy(&[flag, "/tmp/x.log"]);
+            assert!(t.typed.iter().all(|f| f.problem.is_none()), "{flag}: {:?}", t.typed);
+            assert_eq!(t.typed.len(), 1, "{flag}");
+            assert_eq!(options(&t), args(&[flag, "/tmp/x.log"]), "{flag}");
+        }
+
+        // A value already attached leaves the next token alone.
+        for flag in ["--log-file=a", "-da", "--verify", "-n"] {
+            let t = legacy(&[flag, "/ZZ"]);
+            assert_eq!(
+                t.typed[1],
+                typed("/ZZ", None, Some(Status::Error("unknown option"))),
+                "{flag}"
+            );
+        }
+    }
+
+    #[test]
+    fn l_is_accepted_and_adds_nothing() {
+        let t = legacy(&["/l", "/SD", "5"]);
+        assert_eq!(
+            t.typed,
+            [typed("/l", None, None), typed("/SD", Some("--set-date"), None)]
+        );
+        assert_eq!(options(&t), args(&["--set-date", "5"]));
+        assert_eq!(
+            legacy(&["/TD", "/L"]).typed[0].problem,
+            Some(Status::Error("needs a value"))
+        );
     }
 
     #[test]

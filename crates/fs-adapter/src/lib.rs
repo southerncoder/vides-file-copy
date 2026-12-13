@@ -7,13 +7,14 @@
 pub mod adapter;
 pub mod copy;
 pub mod error;
+pub mod priority;
 pub mod walk;
 #[cfg(windows)]
 mod security;
 #[cfg(windows)]
 mod windows_copy;
 
-pub use adapter::{BlockHook, CopyOptions, FilesystemAdapter, LocalAdapter};
+pub use adapter::{BlockHook, CopyOptions, FilesystemAdapter, LocalAdapter, file_attributes};
 pub use error::FsError;
 pub use walk::WalkEntry;
 

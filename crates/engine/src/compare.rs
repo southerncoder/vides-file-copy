@@ -16,17 +16,33 @@
 //!  5. Evaluate configured conditions with OR semantics.
 //!  6. Return true if any condition is satisfied.
 
+use std::fs::Metadata;
+use std::io;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
+use tracing::warn;
+
 use videscopy_domain::policy::{ComparePolicy, SizePredicate, TimestampPredicate};
+use videscopy_fs_adapter::file_attributes;
 use videscopy_fs_adapter::walk::WalkEntry;
 
 /// Decide whether `src_entry` should be copied to `dst_path`.
 ///
 /// Returns `true`  → proceed with copy.
 /// Returns `false` → skip this file (dst is up to date).
-pub fn should_copy(src: &WalkEntry, dst_path: &Path, compare: &ComparePolicy) -> bool {
+///
+/// `warned` belongs to the job: it limits the unreadable-time warning to one.
+///
+/// Last-access times are those found before this job reads the file, so this
+/// must be called before the file is opened.
+pub fn should_copy(
+    src: &WalkEntry,
+    dst_path: &Path,
+    compare: &ComparePolicy,
+    warned: &AtomicBool,
+) -> bool {
     // ── Existence constraints ─────────────────────────────────────────────────
     let dst_meta = std::fs::metadata(dst_path).ok();
 
@@ -59,19 +75,17 @@ pub fn should_copy(src: &WalkEntry, dst_path: &Path, compare: &ComparePolicy) ->
 
     // ── Timestamp conditions ──────────────────────────────────────────────────
     if let Some(ts_pred) = &compare.timestamp {
-        let src_ts = src_timestamp(src, compare);
-        let dst_ts = dst_timestamp(&dst_meta, compare);
-        let tolerance = i64::from(compare.timestamp_tolerance_secs);
-        let same = src_ts.saturating_sub(dst_ts).saturating_abs() <= tolerance;
-        let ts_condition = match ts_pred {
-            // CHM: "Copy if it is same."
-            TimestampPredicate::SkipIfSame => same,
-            // CHM: "Copy if it is different."
-            TimestampPredicate::SkipIfDifferent => !same,
-            // CHM: "Copy if it is earlier than source." (i.e., src is newer)
-            TimestampPredicate::SourceNewer => !same && src_ts > dst_ts,
+        should |= match timestamps_match(src, &dst_meta, ts_pred, compare) {
+            Ok(matched) => matched,
+            // Skipping on a time nobody read could leave a stale file behind.
+            Err(e) => {
+                if !warned.swap(true, Ordering::Relaxed) {
+                    warn!(path = %src.path.display(), error = %e,
+                          "cannot read a file time; such files are copied");
+                }
+                true
+            }
         };
-        should |= ts_condition;
     }
 
     // ── Size conditions ───────────────────────────────────────────────────────
@@ -115,36 +129,69 @@ fn is_compare_default(c: &ComparePolicy) -> bool {
         && !c.not_exists
 }
 
-fn src_timestamp(src: &WalkEntry, compare: &ComparePolicy) -> i64 {
-    // We only have last_write in WalkEntry. If the policy asks for creation time
-    // or last_access we fall back to last_write (those fields need OS-level calls
-    // that are deferred to a future pass).
-    let _ = &compare.timestamp_fields; // acknowledged; last_write is the safe default
-    src.modified_secs
+/// Whether the selected times satisfy `predicate`: "same" needs all of them,
+/// "different" and "newer" need any.
+fn timestamps_match(
+    src: &WalkEntry,
+    dst: &Metadata,
+    predicate: &TimestampPredicate,
+    compare: &ComparePolicy,
+) -> io::Result<bool> {
+    let fields = &compare.timestamp_fields;
+    // (source, destination) for each selected field.
+    let mut times = Vec::with_capacity(3);
+
+    // The walk records only the last write, so the others are read here.
+    if fields.creation || fields.last_access {
+        let src = std::fs::symlink_metadata(&src.path)?;
+        if fields.creation {
+            times.push((recorded(src.created())?, recorded(dst.created())?));
+        }
+        if fields.last_access {
+            times.push((recorded(src.accessed())?, recorded(dst.accessed())?));
+        }
+    }
+    // Also the fallback for a policy that selects nothing.
+    if fields.last_write || times.is_empty() {
+        times.push((src.modified_secs, seconds(dst.modified()?)));
+    }
+
+    let tolerance = i64::from(compare.timestamp_tolerance_secs);
+    let same = |&(src, dst): &(i64, i64)| src.saturating_sub(dst).saturating_abs() <= tolerance;
+    Ok(match predicate {
+        // CHM: "Copy if it is same."
+        TimestampPredicate::SkipIfSame => times.iter().all(same),
+        // CHM: "Copy if it is different."
+        TimestampPredicate::SkipIfDifferent => !times.iter().all(same),
+        // CHM: "Copy if it is earlier than source." (i.e., src is newer)
+        TimestampPredicate::SourceNewer => times.iter().any(|t| !same(t) && t.0 > t.1),
+    })
 }
 
-fn dst_timestamp(meta: &std::fs::Metadata, compare: &ComparePolicy) -> i64 {
-    let _ = &compare.timestamp_fields;
-    meta.modified()
-        .ok()
-        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
+/// A creation or last-access time. A file system that keeps none reports one at
+/// or before the Unix epoch (Windows gives 1601), which must not compare equal.
+fn recorded(time: io::Result<SystemTime>) -> io::Result<i64> {
+    match seconds(time?) {
+        0 => Err(io::Error::new(io::ErrorKind::Unsupported, "no time recorded")),
+        secs => Ok(secs),
+    }
+}
+
+/// Seconds since the Unix epoch, as the walk records them.
+fn seconds(time: SystemTime) -> i64 {
+    time.duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
 }
 
 fn dst_file_attributes(path: &Path) -> u32 {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
+    // Off Windows a link is recreated as a link, so compare it as the walk
+    // read the source: without following it.
+    let meta = if cfg!(windows) {
         std::fs::metadata(path)
-            .map(|m| m.file_attributes())
-            .unwrap_or(0)
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = path;
-        0
-    }
+    } else {
+        std::fs::symlink_metadata(path)
+    };
+    meta.map(|m| file_attributes(path, &m)).unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -154,6 +201,10 @@ mod tests {
     use videscopy_fs_adapter::walk::WalkEntry;
     use std::path::PathBuf;
     use tempfile::NamedTempFile;
+
+    fn should_copy(src: &WalkEntry, dst: &Path, compare: &ComparePolicy) -> bool {
+        super::should_copy(src, dst, compare, &AtomicBool::new(false))
+    }
 
     fn make_entry(size: u64, modified_secs: i64) -> WalkEntry {
         WalkEntry {
@@ -395,10 +446,14 @@ mod tolerance_tests {
     use super::*;
     use videscopy_domain::policy::{ComparePolicy, TimestampPredicate};
 
+    fn should_copy(src: &WalkEntry, dst: &Path, compare: &ComparePolicy) -> bool {
+        super::should_copy(src, dst, compare, &AtomicBool::new(false))
+    }
+
     #[test]
     fn times_within_tolerance_are_the_same() {
         let file = tempfile::NamedTempFile::new().unwrap();
-        let now = dst_timestamp(&file.as_file().metadata().unwrap(), &ComparePolicy::default());
+        let now = seconds(file.as_file().metadata().unwrap().modified().unwrap());
         let entry = |modified_secs| WalkEntry {
             path: "src".into(),
             is_dir: false,
@@ -414,5 +469,149 @@ mod tolerance_tests {
 
         assert!(!should_copy(&entry(now + 1), file.path(), &if_different));
         assert!(should_copy(&entry(now + 3), file.path(), &if_different));
+    }
+}
+
+#[cfg(test)]
+mod time_field_tests {
+    use super::*;
+    use std::path::PathBuf;
+    use videscopy_domain::policy::{ComparePolicy, TimestampFields, TimestampPredicate};
+
+    fn should_copy(src: &WalkEntry, dst: &Path, compare: &ComparePolicy) -> bool {
+        super::should_copy(src, dst, compare, &AtomicBool::new(false))
+    }
+
+    const T: i64 = 1_000_000_000;
+
+    fn file(dir: &Path, name: &str, accessed: i64, modified: i64) -> PathBuf {
+        let path = dir.join(name);
+        std::fs::write(&path, b"x").unwrap();
+        let time = |secs| filetime::FileTime::from_unix_time(secs, 0);
+        filetime::set_file_times(&path, time(accessed), time(modified)).unwrap();
+        path
+    }
+
+    fn entry(path: PathBuf, modified_secs: i64) -> WalkEntry {
+        WalkEntry {
+            path,
+            is_dir: false,
+            is_symlink: false,
+            size: 1,
+            modified_secs,
+            file_attributes: 0,
+        }
+    }
+
+    fn policy(predicate: TimestampPredicate, fields: &[&str]) -> ComparePolicy {
+        ComparePolicy {
+            timestamp: Some(predicate),
+            timestamp_fields: TimestampFields {
+                creation: fields.contains(&"creation"),
+                last_access: fields.contains(&"access"),
+                last_write: fields.contains(&"write"),
+            },
+            ..Default::default()
+        }
+    }
+
+    /// A source and destination with these (last access, last write) times.
+    fn copies(src: (i64, i64), dst: (i64, i64), compare: &ComparePolicy) -> bool {
+        let dir = tempfile::tempdir().unwrap();
+        let from = entry(file(dir.path(), "src", src.0, src.1), src.1);
+        should_copy(&from, &file(dir.path(), "dst", dst.0, dst.1), compare)
+    }
+
+    #[test]
+    fn last_access_counts_only_when_selected() {
+        use TimestampPredicate::SkipIfDifferent as Differs;
+        let (src, dst) = ((T + 100, T), (T, T));
+        assert!(!copies(src, dst, &policy(Differs, &["write"])));
+        assert!(copies(src, dst, &policy(Differs, &["access"])));
+        assert!(copies(src, dst, &policy(Differs, &["access", "write"])));
+    }
+
+    #[test]
+    fn same_needs_every_selected_time() {
+        let same = policy(TimestampPredicate::SkipIfSame, &["access", "write"]);
+        assert!(copies((T, T), (T, T), &same));
+        assert!(!copies((T + 100, T), (T, T), &same));
+        assert!(!copies((T, T + 100), (T, T), &same));
+    }
+
+    #[test]
+    fn newer_needs_any_selected_time() {
+        let newer = policy(TimestampPredicate::SourceNewer, &["access", "write"]);
+        assert!(copies((T + 100, T), (T, T + 100), &newer));
+        assert!(copies((T, T + 100), (T + 100, T), &newer));
+        assert!(!copies((T, T), (T + 100, T + 100), &newer));
+    }
+
+    #[test]
+    fn the_tolerance_applies_to_last_access() {
+        let dst = (T, T);
+        let same = policy(TimestampPredicate::SkipIfSame, &["access"]);
+        let differs = policy(TimestampPredicate::SkipIfDifferent, &["access"]);
+        let newer = policy(TimestampPredicate::SourceNewer, &["access"]);
+        assert!(copies((T + 2, T), dst, &same));
+        assert!(!copies((T + 2, T), dst, &differs));
+        assert!(!copies((T + 2, T), dst, &newer));
+        assert!(copies((T + 3, T), dst, &differs));
+    }
+
+    #[test]
+    fn a_time_that_cannot_be_read_means_copy() {
+        use TimestampPredicate::{SkipIfDifferent, SkipIfSame, SourceNewer};
+        let dir = tempfile::tempdir().unwrap();
+        let dst = file(dir.path(), "dst", T, T);
+        let gone = entry(dir.path().join("gone"), T);
+        for predicate in [SkipIfSame, SkipIfDifferent, SourceNewer] {
+            for field in ["creation", "access"] {
+                let compare = policy(predicate.clone(), &[field]);
+                assert!(should_copy(&gone, &dst, &compare), "{predicate:?} {field}");
+            }
+        }
+    }
+
+    /// A file system that records no such time reports one long past.
+    #[test]
+    fn an_unrecorded_last_access_time_means_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = entry(file(dir.path(), "src", 0, T), T);
+        let dst = file(dir.path(), "dst", 0, T);
+        for predicate in [TimestampPredicate::SkipIfDifferent, TimestampPredicate::SourceNewer] {
+            let warned = AtomicBool::new(false);
+            let compare = policy(predicate.clone(), &["access", "write"]);
+            assert!(super::should_copy(&from, &dst, &compare, &warned), "{predicate:?}");
+            assert!(warned.load(Ordering::Relaxed), "{predicate:?}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn creation_counts_when_selected_with_the_tolerance() {
+        use std::os::windows::fs::FileTimesExt;
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let dir = tempfile::tempdir().unwrap();
+        let born = |name, secs: i64| {
+            let path = file(dir.path(), name, T, T);
+            let time = UNIX_EPOCH + Duration::from_secs(secs as u64);
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_times(std::fs::FileTimes::new().set_created(time))
+                .unwrap();
+            path
+        };
+        let dst = born("dst", T);
+        let older = entry(born("near", T + 2), T);
+        let newer = entry(born("far", T + 100), T);
+        let differs = policy(TimestampPredicate::SkipIfDifferent, &["creation"]);
+
+        assert!(!should_copy(&older, &dst, &differs));
+        assert!(should_copy(&newer, &dst, &differs));
+        assert!(!should_copy(&newer, &dst, &policy(TimestampPredicate::SkipIfDifferent, &["write"])));
     }
 }

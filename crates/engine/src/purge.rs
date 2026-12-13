@@ -18,7 +18,10 @@ const SMALL_PURGE: u64 = 10;
 #[derive(Debug, Default)]
 pub(crate) struct PurgeOutcome {
     pub purged: u64,
-    pub failed: u64,
+    /// Size of the purged files.
+    pub bytes: u64,
+    /// Files that could not be removed.
+    pub failed: Vec<PathBuf>,
     /// Number of files left alone because removing them looked like a mistake.
     pub refused: Option<u64>,
     pub paths: Vec<PathBuf>,
@@ -131,11 +134,12 @@ pub(crate) fn purge_orphans(
         && trash.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink())
     {
         error!(path = %trash.display(), "the quarantine folder is a link; nothing purged");
-        outcome.failed = count;
+        outcome.failed = found;
         return outcome;
     }
     let run = trash.join(run_id());
     for path in found {
+        let size = path.symlink_metadata().map_or(0, |m| m.len());
         let removed = if policy.permanent {
             std::fs::remove_file(&path)
         } else {
@@ -145,11 +149,12 @@ pub(crate) fn purge_orphans(
             Ok(()) => {
                 info!(path = %path.display(), "purged");
                 outcome.purged += 1;
+                outcome.bytes += size;
                 outcome.paths.push(path);
             }
             Err(e) => {
                 warn!(path = %path.display(), error = %e, "purge failed");
-                outcome.failed += 1;
+                outcome.failed.push(path);
             }
         }
     }
