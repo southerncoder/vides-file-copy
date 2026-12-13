@@ -37,12 +37,13 @@ pub fn status_for(arg_id: &str, windows: bool) -> Option<Status> {
         | "post_command_args" | "log_file" | "log_overwrite" | "no_log" | "dry_run" | "verbose"
         | "quiet" | "show_progress" | "copy_if_size_same" | "copy_if_size_diff"
         | "copy_if_src_larger" | "copy_if_ts_same" | "copy_if_ts_diff" | "copy_if_src_newer"
-        | "not_exists" | "exists_only" | "check_last_write" | "force_overwrite"
+        | "not_exists" | "exists_only" | "check_created" | "check_last_access"
+        | "check_last_write" | "force_overwrite"
         | "include_after" | "include_before" | "exclude_after" | "exclude_before" | "set_date"
         | "collision" | "cancel_cleanup" | "allow_hooks" | "queue_depth" | "serialize_io" | "priority" => Status::Ok,
 
         "search_threads" | "file_threads"
-        | "check_created" | "check_last_access" | "error_log" | "log_source_path"
+        | "error_log" | "log_source_path"
         | "log_dest_path" | "log_copied" | "log_purged_list" | "log_purged_count"
         | "log_purged_size" | "log_copied_count" | "log_copied_size" | "log_src_count"
         | "log_src_size" | "log_src_dirs" | "log_perf" | "log_elapsed" => IGNORED,
@@ -286,8 +287,6 @@ mod tests {
             &[
                 "search_threads",
                 "file_threads",
-                "check_created",
-                "check_last_access",
                 "error_log",
                 "log_source_path",
                 "log_dest_path",
@@ -309,6 +308,7 @@ mod tests {
             &["priority", "queue_depth", "serialize_io", "log_file", "log_overwrite", "no_log"],
             Status::Ok,
         );
+        assert_on_both(&["check_created", "check_last_access"], Status::Ok);
     }
 
     #[test]

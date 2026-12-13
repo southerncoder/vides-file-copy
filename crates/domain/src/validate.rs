@@ -41,11 +41,6 @@ pub fn validate(config: &JobConfig) -> Result<Vec<String>, String> {
     if cfg!(windows) && concurrency.file_copy_block_size != default.file_copy_block_size {
         ignored.push("block size");
     }
-    if compare.timestamp.is_some()
-        && (compare.timestamp_fields.creation || compare.timestamp_fields.last_access)
-    {
-        ignored.push("created/last-access comparison (last write is compared)");
-    }
     if config.logging.fields != LogFields::default() {
         ignored.push("log field selection (every file is logged)");
     }
@@ -72,7 +67,7 @@ fn uses_attributes(config: &JobConfig) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::policy::ProcessPriority;
+    use crate::policy::{ProcessPriority, TimestampPredicate};
     use std::path::PathBuf;
 
     fn job() -> JobConfig {
@@ -120,6 +115,15 @@ mod tests {
     fn process_priority_is_applied() {
         let mut config = job();
         config.concurrency.process_priority = ProcessPriority::BelowNormal;
+        assert_eq!(validate(&config), Ok(vec![]));
+    }
+
+    #[test]
+    fn creation_and_last_access_comparison_is_applied() {
+        let mut config = job();
+        config.compare.timestamp = Some(TimestampPredicate::SkipIfDifferent);
+        config.compare.timestamp_fields.creation = true;
+        config.compare.timestamp_fields.last_access = true;
         assert_eq!(validate(&config), Ok(vec![]));
     }
 

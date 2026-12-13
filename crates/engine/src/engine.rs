@@ -1,7 +1,7 @@
 ﻿use std::panic::{self, AssertUnwindSafe};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -308,6 +308,9 @@ impl CopyEngine {
         let control_for_router = Arc::clone(&control);
 
         let log_for_router = log.clone();
+        // One warning per job for file times that cannot be read.
+        let time_warned = Arc::new(AtomicBool::new(false));
+        let warned_for_router = Arc::clone(&time_warned);
         let router_handle = thread::spawn(move || {
             let filter = &config_for_router.filter;
             // Counterparts of filtered-out folders, which purge must not enter.
@@ -414,7 +417,7 @@ impl CopyEngine {
                         .get(&path_key(&dst))
                         .and_then(|&i| deferred[i].as_ref())
                         .map_or(dst.as_path(), |item| item.src.as_path());
-                    if !should_copy(&entry, against, &config_for_router.compare) {
+                    if !should_copy(&entry, against, &config_for_router.compare, &warned_for_router) {
                         progress_for_router.files_skipped.fetch_add(1, Ordering::Relaxed);
                         record(&progress_for_router, &entry.path, entry.size, CopyOutcome::Skipped);
                         continue;
@@ -502,6 +505,7 @@ impl CopyEngine {
             let retry_count = config.error.retry_count;
             let retry_interval = config.error.retry_interval_secs;
             let compare = compare_policy.clone();
+            let warned = Arc::clone(&time_warned);
             let control = Arc::clone(&control);
             let fatal_codes = config.error.fatal_error_codes.clone();
 
@@ -522,7 +526,7 @@ impl CopyEngine {
                         modified_secs: item.modified_secs,
                         file_attributes: item.file_attributes,
                     };
-                    if !should_copy(&src_entry, &item.dst, &compare) {
+                    if !should_copy(&src_entry, &item.dst, &compare, &warned) {
                         progress
                             .files_skipped
                             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);

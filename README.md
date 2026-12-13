@@ -97,6 +97,7 @@ Run `videscopy copy --help` for every option. The exit code is non-zero when a j
 
 - `--no-cache` and `--copy-security` are Windows only and are refused elsewhere.
 - On Linux and macOS, symbolic links are recreated as links. On Windows, links and junctions in a source are skipped.
+- `/CLA` compares the access times found before the job reads each file. Copying and `/V` read files, which can change those times, so a later run may copy them again.
 
 ## Ignored and unsupported options
 
@@ -107,7 +108,6 @@ These are accepted so that old commands keep running, but **have no effect**. Th
 | `/TS` | `--search-threads` | Ignored |
 | `/TP` | `--file-threads` | Ignored |
 | `/FC` | `--block-size` | Ignored on Windows only |
-| `/CCD`, `/CLA` | `--check-created`, `--check-last-access` | Last write time is compared instead |
 | `/US` `/UD` `/UC` `/UPF` `/UPC` `/UPS` `/UFC` `/UCS` `/USC` `/USS` `/USD` `/UPR` `/UET` `/UE` | `--log-*`, `--error-log` | Ignored: every file is logged to the one log file |
 
 An unrecognised `/FLAG` is skipped with a note.
