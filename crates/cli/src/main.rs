@@ -5,6 +5,9 @@ mod args;
 mod compat;
 mod init;
 mod profile;
+// Nothing calls the table until option lines are printed from `cli`.
+#[allow(dead_code)]
+mod report;
 
 /// VidesCopy — high-performance parallel file copy utility.
 #[derive(Debug, Parser)]
