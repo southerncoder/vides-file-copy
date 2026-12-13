@@ -237,3 +237,83 @@ fn legacy_l_with_a_date_is_accepted() {
     );
     assert!(job.copied());
 }
+
+/// Runs `videscopy` with profiles kept in `profiles`.
+fn with_profiles(profiles: &TempDir, args: &[&str]) -> Output {
+    Command::cargo_bin("videscopy")
+        .unwrap()
+        .env("VIDESCOPY_PROFILE_DIR", profiles.path())
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn mentions_ignored_setting(output: &Output) -> bool {
+    [&output.stdout, &output.stderr]
+        .iter()
+        .any(|stream| String::from_utf8_lossy(stream).contains("ignored setting"))
+}
+
+/// A typed option already has its line; only a profile run needs the engine's.
+#[test]
+fn an_ignored_setting_is_reported_once() {
+    let job = Job::new();
+    for options in [&["--queue-depth", "9"][..], &["--queue-depth", "9", "--progress"]] {
+        let output = job.modern(options);
+        assert!(output.status.success());
+        assert!(!mentions_ignored_setting(&output), "{options:?}");
+    }
+
+    let profiles = tempfile::tempdir().unwrap();
+    let src = job.src.path().to_str().unwrap();
+    let dst = job.dst.path().to_str().unwrap();
+    let saved = with_profiles(
+        &profiles,
+        &["profile", "save", "one", src, "-d", dst, "--queue-depth", "9"],
+    );
+    assert!(saved.status.success());
+    let ran = with_profiles(&profiles, &["profile", "run", "one"]);
+    assert!(ran.status.success());
+    assert!(mentions_ignored_setting(&ran));
+}
+
+#[cfg(not(windows))]
+#[test]
+fn a_refused_exclusion_copies_and_purges_nothing() {
+    let job = Job::new();
+    let orphan = job.dst.path().join("orphan.txt");
+    fs::write(&orphan, b"o").unwrap();
+
+    let output = job.legacy(&["/EFH", "/P"]);
+
+    assert!(!output.status.success());
+    assert!(!job.copied());
+    assert!(orphan.exists());
+}
+
+/// A profile can be written on Windows, or by hand, and run elsewhere.
+#[cfg(not(windows))]
+#[test]
+fn a_profile_with_an_attribute_filter_is_refused() {
+    let job = Job::new();
+    let orphan = job.dst.path().join("orphan.txt");
+    fs::write(&orphan, b"o").unwrap();
+    let profiles = tempfile::tempdir().unwrap();
+    let src = job.src.path().to_str().unwrap();
+    let dst = job.dst.path().to_str().unwrap();
+    let saved = with_profiles(&profiles, &["profile", "save", "one", src, "-d", dst, "--purge"]);
+    assert!(saved.status.success());
+    let path = profiles.path().join("one.json");
+    let mut profile: serde_json::Value =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    profile["filter"]["exclude_file_attrs"]["hidden"] = true.into();
+    fs::write(&path, profile.to_string()).unwrap();
+
+    let ran = with_profiles(&profiles, &["profile", "run", "one"]);
+
+    assert!(!ran.status.success());
+    let stderr = String::from_utf8_lossy(&ran.stderr);
+    assert!(stderr.contains("attribute"), "{stderr}");
+    assert!(!job.copied());
+    assert!(orphan.exists());
+}

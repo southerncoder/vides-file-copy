@@ -71,7 +71,9 @@ fn run_copy(cli: args::Cli) -> Result<()> {
     init::setup_tracing(verbose, quiet);
 
     let config = cli.into_job_config()?;
-    let engine = videscopy_engine::engine::CopyEngine::new(config.into_arc());
+    // Each typed option already has its own line.
+    let engine = videscopy_engine::engine::CopyEngine::new(config.into_arc())
+        .without_ignored_setting_warnings();
 
     let result = if show_progress {
         run_with_progress(engine, preprocess)?

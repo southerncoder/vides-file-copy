@@ -59,6 +59,7 @@ pub struct CopyEngine {
     adapter: Arc<dyn FilesystemAdapter>,
     progress: Arc<JobProgress>,
     control: Arc<JobControl>,
+    warn_ignored_settings: bool,
 }
 
 impl CopyEngine {
@@ -75,7 +76,15 @@ impl CopyEngine {
             adapter,
             progress,
             control: Arc::default(),
+            warn_ignored_settings: true,
         }
+    }
+
+    /// Do not log the settings `run` ignores, for a caller that has already
+    /// reported them. Settings it refuses still stop the job.
+    pub fn without_ignored_setting_warnings(mut self) -> Self {
+        self.warn_ignored_settings = false;
+        self
     }
 
     /// Return a clone of the shared progress counters for external observers.
@@ -109,8 +118,11 @@ impl CopyEngine {
     pub fn run(&self) -> Result<EngineResult> {
         let config = &self.config;
 
-        for warning in validate(config).map_err(anyhow::Error::msg)? {
-            warn!("{warning}");
+        let ignored = validate(config).map_err(anyhow::Error::msg)?;
+        if self.warn_ignored_settings {
+            for warning in ignored {
+                warn!("{warning}");
+            }
         }
 
         // A job that will be refused must not run the user's commands first.

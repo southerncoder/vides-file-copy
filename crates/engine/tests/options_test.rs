@@ -161,3 +161,15 @@ fn a_move_that_cannot_delete_its_source_reports_a_failure() {
     assert!(src.join("a.txt").exists());
     assert!(!result.is_success(), "a source was left behind");
 }
+
+#[test]
+fn silencing_ignored_settings_keeps_refusals() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, dst) = (tmp.path().join("src"), tmp.path().join("dst"));
+    write(src.join("a.txt"), "a");
+    let mut cfg = job(&[&src], &dst, CopyMode::default()).build().unwrap();
+    cfg.compare.security_same = true;
+
+    assert!(engine(cfg).without_ignored_setting_warnings().run().is_err());
+    assert!(!dst.join("a.txt").exists());
+}

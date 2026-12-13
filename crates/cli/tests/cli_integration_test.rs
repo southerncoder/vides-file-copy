@@ -823,10 +823,10 @@ fn compat_multiple_flags_translated() {
         .stderr(predicates::str::contains("DEPRECATION"));
 }
 
-/// Elsewhere there is no uncached copy, so asking for one is refused.
+/// Elsewhere there is no uncached copy; the request only affects speed.
 #[cfg(not(windows))]
 #[test]
-fn no_cache_is_refused_off_windows() {
+fn no_cache_is_ignored_off_windows() {
     let src = tempdir();
     let dst = tempdir();
     fs::write(src.path().join("b.txt"), b"b").unwrap();
@@ -836,9 +836,9 @@ fn no_cache_is_refused_off_windows() {
                "--destination", dst.path().to_str().unwrap(),
                "--no-cache"])
         .assert()
-        .failure()
-        .stderr(predicates::str::contains("only supported on Windows"));
-    assert!(!dst.path().join("b.txt").exists());
+        .success()
+        .stderr(predicates::str::contains("warning --no-cache"));
+    assert!(dst.path().join("b.txt").exists());
 }
 
 /// Legacy invocation with an unknown slash-flag: nothing is copied. Ignoring it
