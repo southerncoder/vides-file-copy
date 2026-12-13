@@ -27,6 +27,10 @@ threads (`/TS`), per-file copy threads (`/TP`), GUI changes.
 
 All lines are printed before the job starts, so one run shows every problem.
 
+An option that the rest of the command line makes useless is a `warning` with the
+reason (time fields without a time comparison, comparisons with `/NE`, log fields
+without `/QP`).
+
 ```text
 ok      /P (--purge)
 warning /TS (--search-threads): no longer supported, ignored

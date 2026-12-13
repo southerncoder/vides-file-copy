@@ -1,7 +1,7 @@
 //! What a job asks for that this build cannot do.
 
 use crate::config::JobConfig;
-use crate::policy::{AttributeFilter, ConcurrencyPolicy};
+use crate::policy::{AttributeFilter, ConcurrencyPolicy, LogFields};
 
 /// `Err` refuses the job; `Ok` lists settings that will be ignored.
 pub fn validate(config: &JobConfig) -> Result<Vec<String>, String> {
@@ -43,6 +43,10 @@ pub fn validate(config: &JobConfig) -> Result<Vec<String>, String> {
     if cfg!(windows) && concurrency.file_copy_block_size != default.file_copy_block_size {
         ignored.push("block size");
     }
+    let logging = &config.logging;
+    if logging.log_file.is_none() && logging.fields != LogFields::default() {
+        ignored.push("log field selection (there is no log file)");
+    }
     Ok(ignored.iter().map(|name| format!("ignored setting: {name}")).collect())
 }
 
@@ -72,6 +76,20 @@ fn uses_windows_only_attributes(config: &JobConfig) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn log_fields_without_a_log_file_are_listed_as_ignored() {
+        let mut config = crate::config::JobConfigBuilder::new()
+            .source("src")
+            .destination("dst")
+            .build()
+            .unwrap();
+        config.logging.fields.copied_files = true;
+        assert_eq!(
+            validate(&config).unwrap(),
+            ["ignored setting: log field selection (there is no log file)"]
+        );
+    }
     use crate::policy::{ProcessPriority, TimestampPredicate};
     use std::path::PathBuf;
 

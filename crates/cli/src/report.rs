@@ -22,6 +22,8 @@ const IGNORED: Status = Status::Warning("no longer supported, ignored");
 const WRONG_FILES: Status =
     Status::Error("not supported on this system; the wrong files would be copied or changed");
 const NO_SECURITY: Status = Status::Error("not supported");
+const RENAMES: Status =
+    Status::Error("not supported on this system; hiding a file would rename it");
 
 /// The status of the clap argument `arg_id` on Windows or elsewhere.
 /// `None` means the table has no entry, which a test forbids.
@@ -79,14 +81,14 @@ pub fn status_for(arg_id: &str, windows: bool) -> Option<Status> {
         | "exclude_offline"
         | "exclude_dir_system"
         | "exclude_dir_archive"
-        | "set_hidden"
-        | "clear_hidden"
         | "set_system"
         | "clear_system"
         | "set_archive"
         | "clear_archive"
         | "set_temporary"
         | "clear_temporary" => on_windows_or(WRONG_FILES),
+
+        "set_hidden" | "clear_hidden" => on_windows_or(RENAMES),
 
         "copy_security"
         | "copy_security_dacl"
@@ -218,11 +220,16 @@ pub fn legacy_lines(typed: &[compat::Typed], windows: bool) -> Vec<(Status, Stri
 /// Turns the `ok` line of the option `long`, typed either way, into a warning.
 /// For what only the whole command line can tell.
 pub fn downgrade(lines: &mut [(Status, String)], long: &str, why: &'static str) {
+    replace_ok(lines, long, Status::Warning(why));
+}
+
+/// Turns the `ok` line of the option `long` into `to`.
+pub fn replace_ok(lines: &mut [(Status, String)], long: &str, to: Status) {
     for (status, line) in lines {
         let named = line.ends_with(&format!(" {long}")) || line.ends_with(&format!("({long})"));
         if *status == Status::Ok && named {
             let typed = line.trim_start_matches("ok").trim_start().to_owned();
-            *status = Status::Warning(why);
+            *status = to.clone();
             *line = format_line(status, &typed, None);
         }
     }
@@ -251,6 +258,13 @@ mod tests {
                     "{id} windows={windows}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn hidden_cannot_be_set_off_windows_because_it_renames() {
+        for id in ["set_hidden", "clear_hidden"] {
+            assert_eq!(status_for(id, false), Some(RENAMES), "{id}");
         }
     }
 
@@ -351,8 +365,6 @@ mod tests {
             "exclude_offline",
             "exclude_dir_system",
             "exclude_dir_archive",
-            "set_hidden",
-            "clear_hidden",
             "set_system",
             "clear_system",
             "set_archive",
@@ -362,6 +374,10 @@ mod tests {
         ] {
             assert_eq!(status_for(id, true), Some(Status::Ok), "{id}");
             assert_eq!(status_for(id, false), Some(attribute_error.clone()), "{id}");
+        }
+
+        for id in ["set_hidden", "clear_hidden"] {
+            assert_eq!(status_for(id, true), Some(Status::Ok), "{id}");
         }
 
         let security_error = Status::Error("not supported");

@@ -128,6 +128,8 @@ error   /EA: FTP is not supported
 | `warning` | Ignored or without effect; the same files are still copied, removed and changed |
 | `error` | It would change which files are copied, removed or changed. Nothing is copied and the exit code is non-zero |
 
+`/NE` copies only missing files, so comparison options given with it warn that they have no effect. On Windows, `/CSA` with none of `/CSD`, `/CSG`, `/CSO` or `/CSS` is an error. A switch may be repeated.
+
 `--quiet` hides the `ok` lines only. An unknown flag is an error. `profile run` takes no copy options; its one option, `--allow-hooks`, prints an `ok` line. It still refuses a saved setting this system cannot apply.
 
 These give a **warning**:

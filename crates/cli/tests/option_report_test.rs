@@ -522,7 +522,57 @@ fn setting_hidden_stays_an_error() {
     assert_eq!(
         option_lines(&output),
         ["error   /+H (--set-hidden): not supported on this system; \
-          the wrong files would be copied or changed"]
+          hiding a file would rename it"]
     );
     assert!(!job.copied());
+}
+
+#[test]
+fn comparisons_that_ne_skips_warn() {
+    const WHY: &str = "has no effect with /NE";
+
+    let job = Job::new();
+    let output = job.legacy(&["/NE", "/TSD", "/CCD", "/FSD", "/FAD"]);
+    assert!(output.status.success());
+    let lines = option_lines(&output);
+    assert_eq!(lines[0], "ok      /NE (--not-exists)");
+    assert_eq!(
+        lines[1..],
+        [
+            format!("warning /TSD (--copy-if-ts-diff): {WHY}"),
+            format!("warning /CCD (--check-created): {WHY}"),
+            format!("warning /FSD (--copy-if-size-diff): {WHY}"),
+            format!("warning /FAD (--copy-if-attrs-diff): {WHY}"),
+        ]
+    );
+}
+
+#[test]
+fn a_repeated_switch_runs_and_each_gets_a_line() {
+    let job = Job::new();
+    let output = job.legacy(&["/V", "/V", "/T", "/W"]);
+    assert!(output.status.success());
+    assert!(job.copied());
+    assert_eq!(
+        option_lines(&output),
+        [
+            "ok      /V (--verify)",
+            "ok      /V (--verify)",
+            "ok      /T (--wait-for-source)",
+            "ok      /W (--wait-for-source)",
+        ]
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn security_copy_with_nothing_selected_is_an_error_line() {
+    let job = Job::new();
+    let output = job.legacy(&["/CSA"]);
+    assert!(!output.status.success());
+    assert!(!job.copied());
+    assert_eq!(
+        option_lines(&output),
+        ["error   /CSA (--copy-security): needs /CSD, /CSG, /CSO or /CSS"]
+    );
 }

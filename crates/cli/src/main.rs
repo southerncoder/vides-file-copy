@@ -195,6 +195,24 @@ fn modern_lines(
     report::modern_lines(command, args, cfg!(windows))
 }
 
+/// The argument parser, with switches that may be given more than once, as
+/// old command lines do (`/T /W`).
+fn command() -> clap::Command {
+    fn repeatable(command: clap::Command) -> clap::Command {
+        command.mut_args(|arg| {
+            if matches!(arg.get_action(), clap::ArgAction::SetTrue) {
+                let id = arg.get_id().clone();
+                arg.overrides_with(id)
+            } else {
+                arg
+            }
+        })
+    }
+    App::command()
+        .mut_subcommand("copy", repeatable)
+        .mut_subcommand("profile", |profile| profile.mut_subcommand("save", repeatable))
+}
+
 fn main() -> Result<()> {
     // Parsing this many options overflows the 1 MiB main thread of a Windows
     // debug build, so the work runs on a thread with a larger stack.
@@ -220,7 +238,7 @@ fn cli() -> Result<()> {
     };
     let legacy = legacy.map(|typed| report::legacy_lines(typed, cfg!(windows)));
 
-    let matches = match App::command().try_get_matches_from(effective_args) {
+    let matches = match command().try_get_matches_from(effective_args) {
         Ok(matches) => matches,
         Err(error) => {
             // The parser never saw the refused legacy flags, so name them first.
@@ -254,6 +272,28 @@ fn cli() -> Result<()> {
             for long in ["--check-created", "--check-last-access", "--check-last-write"] {
                 report::downgrade(&mut lines, long, "has no effect without /TSS, /TSD or /TSU");
             }
+        }
+        if opts.not_exists {
+            // Only missing files are copied, so there is nothing to compare.
+            for long in [
+                "--copy-if-ts-same", "--copy-if-ts-diff", "--copy-if-src-newer",
+                "--check-created", "--check-last-access", "--check-last-write",
+                "--copy-if-size-same", "--copy-if-size-diff", "--copy-if-src-larger",
+                "--copy-if-attrs-diff",
+            ] {
+                report::downgrade(&mut lines, long, "has no effect with /NE");
+            }
+        }
+        let security_parts = opts.copy_security_dacl
+            || opts.copy_security_group
+            || opts.copy_security_owner
+            || opts.copy_security_sacl;
+        if opts.copy_security && !security_parts {
+            report::replace_ok(
+                &mut lines,
+                "--copy-security",
+                report::Status::Error("needs /CSD, /CSG, /CSO or /CSS"),
+            );
         }
         if opts.log_file.is_none() {
             for long in [
