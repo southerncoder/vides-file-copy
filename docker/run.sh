@@ -6,3 +6,4 @@ find . -type f -exec touch {} +
 
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --no-fail-fast --locked
+cargo test -p videcopy-engine --test disk_full_test --locked -- --ignored
