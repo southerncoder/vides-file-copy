@@ -25,6 +25,7 @@ use std::time::SystemTime;
 use tracing::warn;
 
 use videscopy_domain::policy::{ComparePolicy, SizePredicate, TimestampPredicate};
+use videscopy_fs_adapter::file_attributes;
 use videscopy_fs_adapter::walk::WalkEntry;
 
 /// Decide whether `src_entry` should be copied to `dst_path`.
@@ -183,18 +184,14 @@ fn seconds(time: SystemTime) -> i64 {
 }
 
 fn dst_file_attributes(path: &Path) -> u32 {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
+    // Off Windows a link is recreated as a link, so compare it as the walk
+    // read the source: without following it.
+    let meta = if cfg!(windows) {
         std::fs::metadata(path)
-            .map(|m| m.file_attributes())
-            .unwrap_or(0)
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = path;
-        0
-    }
+    } else {
+        std::fs::symlink_metadata(path)
+    };
+    meta.map(|m| file_attributes(path, &m)).unwrap_or(0)
 }
 
 #[cfg(test)]

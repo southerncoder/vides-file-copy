@@ -13,7 +13,7 @@ pub struct WalkEntry {
     pub size: u64,
     /// Last-write time as Unix timestamp (seconds).
     pub modified_secs: i64,
-    /// Windows `dwFileAttributes` bitmask; 0 on non-Windows.
+    /// Windows `dwFileAttributes` bitmask; see [`crate::file_attributes`].
     pub file_attributes: u32,
 }
 

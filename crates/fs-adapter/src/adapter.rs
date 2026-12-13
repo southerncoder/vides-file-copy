@@ -1,4 +1,4 @@
-﻿use std::fs;
+﻿use std::fs::{self, Metadata};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
@@ -14,10 +14,9 @@ use videscopy_domain::policy::{AttributeMutation, SecurityCopyFields};
 use crate::error::FsError;
 use crate::walk::WalkEntry;
 
-// Windows file attribute constants (used for set/clear mutations)
-#[cfg(windows)]
+// Windows file attribute constants (used for set/clear mutations). The first
+// two also describe files elsewhere; see [`file_attributes`].
 const ATTR_READONLY: u32 = 0x0001;
-#[cfg(windows)]
 const ATTR_HIDDEN: u32 = 0x0002;
 #[cfg(windows)]
 const ATTR_SYSTEM: u32 = 0x0004;
@@ -33,6 +32,31 @@ const ATTR_ENCRYPTED: u32 = 0x4000;
 const ATTR_TEMPORARY: u32 = 0x0100;
 #[cfg(windows)]
 const ATTR_OFFLINE: u32 = 0x1000;
+
+/// The attribute bits of `path`, as Windows numbers them.
+#[cfg(windows)]
+pub fn file_attributes(_path: &Path, meta: &Metadata) -> u32 {
+    use std::os::windows::fs::MetadataExt;
+    meta.file_attributes()
+}
+
+/// The attribute bits of `path`, as Windows numbers them. Unix has two:
+/// read-only, meaning no owner write permission, and hidden, meaning a name
+/// that starts with a dot. The names VidesCopy keeps for itself are not hidden.
+#[cfg(not(windows))]
+pub fn file_attributes(path: &Path, meta: &Metadata) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut attributes = 0;
+    if meta.permissions().mode() & 0o200 == 0 {
+        attributes |= ATTR_READONLY;
+    }
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    if name.starts_with('.') && !crate::walk::is_reserved_name(&name) {
+        attributes |= ATTR_HIDDEN;
+    }
+    attributes
+}
 
 /// Test hook run after each block; lets tests change things mid-copy.
 #[derive(Clone)]
@@ -183,21 +207,13 @@ fn walk_recursive(
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
 
-        #[cfg(windows)]
-        let file_attributes = {
-            use std::os::windows::fs::MetadataExt;
-            meta.file_attributes()
-        };
-        #[cfg(not(windows))]
-        let file_attributes: u32 = 0;
-
         let walk_entry = WalkEntry {
             path: path.clone(),
             is_dir: meta.is_dir(),
             is_symlink: meta.file_type().is_symlink(),
             size: if meta.is_dir() { 0 } else { meta.len() },
             modified_secs,
-            file_attributes,
+            file_attributes: file_attributes(&path, &meta),
         };
 
         let enter = meta.is_dir() && descend(&walk_entry);
@@ -217,7 +233,8 @@ fn walk_recursive(
 }
 
 /// Apply `/+R`, `/-R`, etc. attribute mutations to `dst` after it has been copied.
-/// No-op on non-Windows; on Windows uses SetFileAttributesW via std permissions.
+/// On Unix only read-only exists: set removes every write bit, clear gives the
+/// owner write. Validation refuses the other attributes there.
 pub(crate) fn apply_attribute_mutation(dst: &Path, mutation: &AttributeMutation) -> io::Result<()> {
     #[cfg(windows)]
     {
@@ -257,7 +274,20 @@ pub(crate) fn apply_attribute_mutation(dst: &Path, mutation: &AttributeMutation)
 
     #[cfg(not(windows))]
     {
-        let _ = (dst, mutation);
+        use std::os::unix::fs::PermissionsExt;
+
+        let mode = fs::metadata(dst)?.permissions().mode();
+        // Clear wins, as it does on Windows.
+        let wanted = if mutation.clear.readonly {
+            mode | 0o200
+        } else if mutation.set.readonly {
+            mode & !0o222
+        } else {
+            mode
+        };
+        if wanted != mode {
+            fs::set_permissions(dst, fs::Permissions::from_mode(wanted))?;
+        }
         Ok(())
     }
 }

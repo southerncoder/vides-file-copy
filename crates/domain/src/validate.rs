@@ -22,8 +22,10 @@ pub fn validate(config: &JobConfig) -> Result<Vec<String>, String> {
             return Err("copy security needs at least one of DACL, group, owner or SACL".into());
         }
     }
-    if !cfg!(windows) && uses_attributes(config) {
-        return Err("file attributes are only supported on Windows".into());
+    if !cfg!(windows) && uses_windows_only_attributes(config) {
+        return Err("only the read-only and hidden file attributes are supported outside \
+                    Windows, and hidden cannot be set or cleared"
+            .into());
     }
     let concurrency = &config.concurrency;
 
@@ -44,21 +46,27 @@ pub fn validate(config: &JobConfig) -> Result<Vec<String>, String> {
     Ok(ignored.iter().map(|name| format!("ignored setting: {name}")).collect())
 }
 
-/// Whether the job picks, compares or changes files by their attributes.
-fn uses_attributes(config: &JobConfig) -> bool {
+/// Whether the job needs an attribute that only Windows has. Elsewhere files can
+/// be picked and compared by read-only and hidden, and only read-only changed.
+fn uses_windows_only_attributes(config: &JobConfig) -> bool {
     let filter = &config.filter;
     let mutation = &config.metadata.attribute_mutation;
-    config.compare.attribute_different
-        || [
-            &filter.include_file_attrs,
-            &filter.include_dir_attrs,
-            &filter.exclude_file_attrs,
-            &filter.exclude_dir_attrs,
-            &mutation.set,
-            &mutation.clear,
-        ]
+    let none = AttributeFilter::default();
+
+    let picks = [
+        &filter.include_file_attrs,
+        &filter.include_dir_attrs,
+        &filter.exclude_file_attrs,
+        &filter.exclude_dir_attrs,
+    ]
+    .into_iter()
+    .any(|picked| AttributeFilter { readonly: false, hidden: false, ..picked.clone() } != none);
+
+    let changes = [&mutation.set, &mutation.clear]
         .into_iter()
-        .any(|attributes| *attributes != AttributeFilter::default())
+        .any(|changed| AttributeFilter { readonly: false, ..changed.clone() } != none);
+
+    picks || changes
 }
 
 #[cfg(test)]
@@ -75,22 +83,45 @@ mod tests {
 
     #[cfg(not(windows))]
     #[test]
-    fn settings_that_change_which_files_are_touched_are_refused() {
-        let mut exclude_hidden = job();
-        exclude_hidden.filter.exclude_file_attrs.hidden = true;
+    fn attributes_that_only_windows_has_are_refused() {
+        let mut exclude_system = job();
+        exclude_system.filter.exclude_file_attrs.system = true;
         let mut include_dirs = job();
-        include_dirs.filter.include_dir_attrs.readonly = true;
-        let mut set_readonly = job();
-        set_readonly.metadata.attribute_mutation.set.readonly = true;
+        include_dirs.filter.include_dir_attrs.archive = true;
+        let mut with_hidden = job();
+        with_hidden.filter.include_file_attrs.hidden = true;
+        with_hidden.filter.include_file_attrs.compressed = true;
+        let mut set_hidden = job();
+        set_hidden.metadata.attribute_mutation.set.hidden = true;
+        let mut clear_hidden = job();
+        clear_hidden.metadata.attribute_mutation.clear.hidden = true;
         let mut clear_archive = job();
         clear_archive.metadata.attribute_mutation.clear.archive = true;
-        let mut attributes_differ = job();
-        attributes_differ.compare.attribute_different = true;
 
-        for config in [exclude_hidden, include_dirs, set_readonly, clear_archive, attributes_differ] {
+        for config in
+            [exclude_system, include_dirs, with_hidden, set_hidden, clear_hidden, clear_archive]
+        {
             let refusal = validate(&config).unwrap_err();
             assert!(refusal.contains("attribute"), "{refusal}");
         }
+    }
+
+    #[test]
+    fn read_only_and_hidden_are_applied() {
+        let mut config = job();
+        for filter in [
+            &mut config.filter.include_file_attrs,
+            &mut config.filter.include_dir_attrs,
+            &mut config.filter.exclude_file_attrs,
+            &mut config.filter.exclude_dir_attrs,
+        ] {
+            filter.readonly = true;
+            filter.hidden = true;
+        }
+        config.metadata.attribute_mutation.set.readonly = true;
+        config.metadata.attribute_mutation.clear.readonly = true;
+        config.compare.attribute_different = true;
+        assert_eq!(validate(&config), Ok(vec![]));
     }
 
     #[cfg(not(windows))]

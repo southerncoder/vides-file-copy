@@ -284,7 +284,7 @@ fn a_refused_exclusion_copies_and_purges_nothing() {
     let orphan = job.dst.path().join("orphan.txt");
     fs::write(&orphan, b"o").unwrap();
 
-    let output = job.legacy(&["/EFH", "/P"]);
+    let output = job.legacy(&["/EFS", "/P"]);
 
     assert!(!output.status.success());
     assert!(!job.copied());
@@ -306,7 +306,7 @@ fn a_profile_with_an_attribute_filter_is_refused() {
     let path = profiles.path().join("one.json");
     let mut profile: serde_json::Value =
         serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    profile["filter"]["exclude_file_attrs"]["hidden"] = true.into();
+    profile["filter"]["exclude_file_attrs"]["system"] = true.into();
     fs::write(&path, profile.to_string()).unwrap();
 
     let ran = with_profiles(&profiles, &["profile", "run", "one"]);
@@ -480,4 +480,41 @@ fn a_failure_left_out_of_the_log_is_still_reported() {
     assert!(console.join("").contains("copy failed"), "{console:?}");
     assert!(console[1].contains("1 failed"), "{console:?}");
     assert!(!fs::read_to_string(&log).unwrap().contains("\"failed\""));
+}
+
+#[test]
+fn read_only_and_hidden_options_are_applied() {
+    let job = Job::new();
+    fs::write(job.src.path().join(".env"), b"e").unwrap();
+
+    let output = job.legacy(&["/EFH", "/EDH", "/FAD", "/-R"]);
+
+    assert!(output.status.success());
+    assert_eq!(
+        option_lines(&output),
+        [
+            "ok      /EFH (--exclude-hidden)",
+            "ok      /EDH (--exclude-dir-hidden)",
+            "ok      /FAD (--copy-if-attrs-diff)",
+            "ok      /-R (--clear-readonly)",
+        ]
+    );
+    assert!(job.copied());
+    #[cfg(not(windows))]
+    assert!(!job.dst.path().join(".env").exists());
+}
+
+/// Hiding a file elsewhere would mean renaming it.
+#[cfg(not(windows))]
+#[test]
+fn setting_hidden_stays_an_error() {
+    let job = Job::new();
+    let output = job.legacy(&["/+H"]);
+    assert!(!output.status.success());
+    assert_eq!(
+        option_lines(&output),
+        ["error   /+H (--set-hidden): not supported on this system; \
+          the wrong files would be copied or changed"]
+    );
+    assert!(!job.copied());
 }

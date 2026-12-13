@@ -45,6 +45,11 @@ pub fn status_for(arg_id: &str, windows: bool) -> Option<Status> {
         | "include_after" | "include_before" | "exclude_after" | "exclude_before" | "set_date"
         | "collision" | "cancel_cleanup" | "allow_hooks" | "queue_depth" | "serialize_io" | "priority" => Status::Ok,
 
+        // Unix has these two bits: no owner write permission, and a dot name.
+        "copy_if_attrs_diff" | "include_readonly" | "include_hidden" | "include_dir_readonly"
+        | "include_dir_hidden" | "exclude_readonly" | "exclude_hidden" | "exclude_dir_readonly"
+        | "exclude_dir_hidden" | "set_readonly" | "clear_readonly" => Status::Ok,
+
         "search_threads" | "file_threads" => IGNORED,
 
         "block_size" => {
@@ -56,22 +61,15 @@ pub fn status_for(arg_id: &str, windows: bool) -> Option<Status> {
         }
         "no_cache" => on_windows_or(IGNORED),
 
-        "copy_if_attrs_diff"
-        | "include_readonly"
-        | "include_hidden"
-        | "include_system"
+        "include_system"
         | "include_archive"
         | "include_compressed"
         | "include_not_indexed"
         | "include_encrypted"
         | "include_temporary"
         | "include_offline"
-        | "include_dir_readonly"
-        | "include_dir_hidden"
         | "include_dir_system"
         | "include_dir_archive"
-        | "exclude_readonly"
-        | "exclude_hidden"
         | "exclude_system"
         | "exclude_archive"
         | "exclude_compressed"
@@ -79,12 +77,8 @@ pub fn status_for(arg_id: &str, windows: bool) -> Option<Status> {
         | "exclude_encrypted"
         | "exclude_temporary"
         | "exclude_offline"
-        | "exclude_dir_readonly"
-        | "exclude_dir_hidden"
         | "exclude_dir_system"
         | "exclude_dir_archive"
-        | "set_readonly"
-        | "clear_readonly"
         | "set_hidden"
         | "clear_hidden"
         | "set_system"
@@ -320,11 +314,51 @@ mod tests {
         let attribute_error = Status::Error(
             "not supported on this system; the wrong files would be copied or changed",
         );
+        // Unix has the read-only and hidden bits, but setting hidden would
+        // rename the file.
+        assert_on_both(
+            &[
+                "copy_if_attrs_diff",
+                "include_readonly",
+                "include_hidden",
+                "include_dir_readonly",
+                "include_dir_hidden",
+                "exclude_readonly",
+                "exclude_hidden",
+                "exclude_dir_readonly",
+                "exclude_dir_hidden",
+                "set_readonly",
+                "clear_readonly",
+            ],
+            Status::Ok,
+        );
         for id in [
-            "exclude_hidden",
-            "include_readonly",
-            "set_readonly",
-            "copy_if_attrs_diff",
+            "include_system",
+            "include_archive",
+            "include_compressed",
+            "include_not_indexed",
+            "include_encrypted",
+            "include_temporary",
+            "include_offline",
+            "include_dir_system",
+            "include_dir_archive",
+            "exclude_system",
+            "exclude_archive",
+            "exclude_compressed",
+            "exclude_not_indexed",
+            "exclude_encrypted",
+            "exclude_temporary",
+            "exclude_offline",
+            "exclude_dir_system",
+            "exclude_dir_archive",
+            "set_hidden",
+            "clear_hidden",
+            "set_system",
+            "clear_system",
+            "set_archive",
+            "clear_archive",
+            "set_temporary",
+            "clear_temporary",
         ] {
             assert_eq!(status_for(id, true), Some(Status::Ok), "{id}");
             assert_eq!(status_for(id, false), Some(attribute_error.clone()), "{id}");
