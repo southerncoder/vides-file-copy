@@ -53,7 +53,6 @@ const BOOL_FLAGS: &[(&str, &str)] = &[
     ("/PRP",  "--preprocess"),
     ("/NC",   "--no-cache"),
     ("/SZ",   "--serialize-io"),
-    ("/QA",   "--log-overwrite"),   // /QA means append (default); no-op but accepted
     ("/QO",   "--log-overwrite"),
     ("/QN",   "--no-log"),
     ("/W",    "--wait-for-source"),
@@ -183,6 +182,12 @@ pub fn translate(args: &[OsString]) -> Result<Vec<OsString>, String> {
     while i < rest.len() {
         let token = rest[i].to_string_lossy().to_ascii_uppercase();
 
+        // /QA asks for the default (append), so it translates to nothing.
+        if token == "/QA" {
+            i += 1;
+            continue;
+        }
+
         // Check value-consuming flags first (case-insensitive comparison).
         if let Some(&(_, modern)) = VALUE_FLAGS
             .iter()
@@ -278,6 +283,13 @@ mod tests {
         let s: Vec<String> = translated.iter().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(s, vec!["richcopy", "copy", r"C:\src",
                            "--destination", r"D:\dst", "--purge", "--copy-timestamps"]);
+    }
+
+    #[test]
+    fn translate_qa_appends_to_log() {
+        // Append is the default, so /QA adds no option.
+        let translated = translate(&args(&["richcopy", r"C:\src", r"D:\dst", "/qa"])).unwrap();
+        assert_eq!(translated, args(&["richcopy", "copy", r"C:\src", "--destination", r"D:\dst"]));
     }
 
     #[test]
