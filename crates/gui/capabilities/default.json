@@ -1,0 +1,10 @@
+{
+  "identifier": "default",
+  "description": "VideCopy default capability set",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "dialog:allow-open",
+    "notification:default"
+  ]
+}
