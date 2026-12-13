@@ -15,7 +15,7 @@ every option, and no option may be dropped silently.
 ## Non-goals
 
 FTP, security comparison, Windows-only attributes on Linux and macOS, search
-threads (`/TS`), per-file copy threads (`/TP`), queue depth (`/SC`), GUI changes.
+threads (`/TS`), per-file copy threads (`/TP`), GUI changes.
 
 ## Statuses
 
@@ -29,7 +29,7 @@ All lines are printed before the job starts, so one run shows every problem.
 
 ```text
 ok      /P (--purge)
-warning /SC (--queue-depth): no longer supported, ignored
+warning /TS (--search-threads): no longer supported, ignored
 error   /EFS (--exclude-system): not supported on Linux; files you meant to leave out would be copied
 ```
 
@@ -40,7 +40,7 @@ error   /EFS (--exclude-system): not supported on Linux; files you meant to leav
 
 | Option | Status |
 |---|---|
-| `/SC`, `/TS`, `/TP`, `/SZ`, `/PP`, log field options, `/CCD`, `/CLA` | warning |
+| `/TS`, `/TP`, `/SZ`, `/PP`, log field options, `/CCD`, `/CLA` | warning |
 | `/FC` on Windows | warning |
 | `/NC` on Linux and macOS | warning (today it refuses the job) |
 | `/CNF` | warning; the log stays on (today it turns the log off) |

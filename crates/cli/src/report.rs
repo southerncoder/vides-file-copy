@@ -39,9 +39,9 @@ pub fn status_for(arg_id: &str, windows: bool) -> Option<Status> {
         | "copy_if_src_larger" | "copy_if_ts_same" | "copy_if_ts_diff" | "copy_if_src_newer"
         | "not_exists" | "exists_only" | "check_last_write" | "force_overwrite"
         | "include_after" | "include_before" | "exclude_after" | "exclude_before" | "set_date"
-        | "collision" | "cancel_cleanup" | "allow_hooks" => Status::Ok,
+        | "collision" | "cancel_cleanup" | "allow_hooks" | "queue_depth" => Status::Ok,
 
-        "queue_depth" | "search_threads" | "file_threads" | "serialize_io" | "priority"
+        "search_threads" | "file_threads" | "serialize_io" | "priority"
         | "check_created" | "check_last_access" | "error_log" | "log_source_path"
         | "log_dest_path" | "log_copied" | "log_purged_list" | "log_purged_count"
         | "log_purged_size" | "log_copied_count" | "log_copied_size" | "log_src_count"
@@ -272,7 +272,6 @@ mod tests {
     fn speed_options_warn() {
         assert_on_both(
             &[
-                "queue_depth",
                 "search_threads",
                 "file_threads",
                 "serialize_io",
@@ -296,7 +295,7 @@ mod tests {
             ],
             IGNORED,
         );
-        assert_on_both(&["log_file", "log_overwrite", "no_log"], Status::Ok);
+        assert_on_both(&["queue_depth", "log_file", "log_overwrite", "no_log"], Status::Ok);
     }
 
     #[test]
@@ -355,8 +354,8 @@ mod tests {
     #[test]
     fn line_format() {
         assert_eq!(
-            format_line(&IGNORED, "/SC", Some("--queue-depth")),
-            "warning /SC (--queue-depth): no longer supported, ignored"
+            format_line(&IGNORED, "/TS", Some("--search-threads")),
+            "warning /TS (--search-threads): no longer supported, ignored"
         );
         assert_eq!(
             format_line(&Status::Ok, "/P", Some("--purge")),

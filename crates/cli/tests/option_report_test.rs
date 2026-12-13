@@ -69,13 +69,13 @@ fn no_options_prints_no_option_lines() {
 #[test]
 fn good_and_warned_options_are_listed() {
     let job = Job::new();
-    let output = job.legacy(&["/P", "/SC", "9"]);
+    let output = job.legacy(&["/P", "/TS", "9"]);
     assert!(output.status.success());
     assert_eq!(
         option_lines(&output),
         [
             "ok      /P (--purge)",
-            "warning /SC (--queue-depth): no longer supported, ignored",
+            "warning /TS (--search-threads): no longer supported, ignored",
         ]
     );
     assert!(job.copied());
@@ -84,24 +84,24 @@ fn good_and_warned_options_are_listed() {
 #[test]
 fn quiet_hides_ok_only() {
     let job = Job::new();
-    let output = job.modern(&["-q", "--verify", "--queue-depth", "9"]);
+    let output = job.modern(&["-q", "--verify", "--search-threads", "9"]);
     assert!(output.status.success());
     assert_eq!(
         option_lines(&output),
-        ["warning --queue-depth: no longer supported, ignored"]
+        ["warning --search-threads: no longer supported, ignored"]
     );
 }
 
 #[test]
 fn unknown_flag_stops_the_job() {
     let job = Job::new();
-    let output = job.legacy(&["/ZZ", "/SC", "9"]);
+    let output = job.legacy(&["/ZZ", "/TS", "9"]);
     assert!(!output.status.success());
     assert_eq!(
         option_lines(&output),
         [
             "error   /ZZ: unknown option",
-            "warning /SC (--queue-depth): no longer supported, ignored",
+            "warning /TS (--search-threads): no longer supported, ignored",
         ]
     );
     assert!(!job.copied());
@@ -258,7 +258,7 @@ fn mentions_ignored_setting(output: &Output) -> bool {
 #[test]
 fn an_ignored_setting_is_reported_once() {
     let job = Job::new();
-    for options in [&["--queue-depth", "9"][..], &["--queue-depth", "9", "--progress"]] {
+    for options in [&["--search-threads", "9"][..], &["--search-threads", "9", "--progress"]] {
         let output = job.modern(options);
         assert!(output.status.success());
         assert!(!mentions_ignored_setting(&output), "{options:?}");
@@ -269,7 +269,7 @@ fn an_ignored_setting_is_reported_once() {
     let dst = job.dst.path().to_str().unwrap();
     let saved = with_profiles(
         &profiles,
-        &["profile", "save", "one", src, "-d", dst, "--queue-depth", "9"],
+        &["profile", "save", "one", src, "-d", dst, "--search-threads", "9"],
     );
     assert!(saved.status.success());
     let ran = with_profiles(&profiles, &["profile", "run", "one"]);

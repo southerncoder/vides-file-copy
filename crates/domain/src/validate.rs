@@ -32,9 +32,6 @@ pub fn validate(config: &JobConfig) -> Result<Vec<String>, String> {
     if concurrency.no_system_cache && !cfg!(windows) {
         ignored.push("bypass system cache");
     }
-    if concurrency.search_cache_depth != default.search_cache_depth {
-        ignored.push("queue depth");
-    }
     if concurrency.search_threads != default.search_threads {
         ignored.push("search threads");
     }
@@ -118,9 +115,9 @@ mod tests {
     }
 
     #[test]
-    fn queue_depth_is_ignored() {
+    fn queue_depth_is_applied() {
         let mut config = job();
         config.concurrency.search_cache_depth = 9;
-        assert_eq!(validate(&config), Ok(vec!["ignored setting: queue depth".into()]));
+        assert_eq!(validate(&config), Ok(vec![]));
     }
 }
