@@ -238,7 +238,7 @@ fn cli() -> Result<()> {
 
     // Every typed option is reported before anything runs.
     let mut lines = legacy.unwrap_or_else(|| modern_lines(&matches, effective_args));
-    // The options typed for this command; `profile run` takes none.
+    // The copy options typed for this command; `profile run` takes none.
     let options = match &app.command {
         Command::Copy { opts } => Some(opts),
         Command::Profile {
@@ -251,7 +251,7 @@ fn cli() -> Result<()> {
             report::downgrade(&mut lines, "--priority", why);
         }
         if !(opts.copy_if_ts_same || opts.copy_if_ts_diff || opts.copy_if_src_newer) {
-            for long in ["--check-created", "--check-last-access"] {
+            for long in ["--check-created", "--check-last-access", "--check-last-write"] {
                 report::downgrade(&mut lines, long, "has no effect without /TSS, /TSD or /TSU");
             }
         }

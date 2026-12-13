@@ -106,7 +106,9 @@ Run `videscopy copy --help` for every option. The exit code is non-zero when a j
 - `/SC` sets how many found files may wait to be copied.
 - `/SZ` copies one file at a time, whatever `/TD` says.
 - `/PP` sets the process priority (`idle`, `below-normal`, `normal`, `above-normal`, `high`, `realtime`, or `0` to `5`). Raising it usually needs privileges. A refused priority gives a warning and the job runs anyway; on Windows, `realtime` without administrator rights runs at `high`.
-- `/CCD` and `/CLA` only change what `/TSS`, `/TSD` or `/TSU` compare, and warn without one of them. Copies do not keep the creation time, and Windows copies do not keep the access time either, so later runs compare against the times of the copy.
+- Copies keep the source's timestamps only with `/CT`.
+- `/CCD`, `/CLA` and `/CLW` only change what `/TSS`, `/TSD` or `/TSU` compare, and warn without one of them. Copies do not keep the creation time, and Windows copies do not keep the access time either, so later runs compare against the times of the copy.
+- Selecting `/CCD` or `/CLA` without `/CLW` means the last write time is no longer compared, so an updated file can be left stale.
 - `/CLA` compares the access times found before the job reads each file. Copying and `/V` read files, which can change those times, so a later run may copy them again.
 - Log field options (`/US` `/UD` `/UC` `/UPF` `/UPC` `/UPS` `/UFC` `/UCS` `/USC` `/USS` `/USD` `/UPR` `/UET` `/UE`) need a log file (`/QP`) and warn without one. With none, every file is logged. With any, the log holds only what is selected: copied (`/UC`), purged (`/UPF`) and failed (`/UE`) files, and the chosen counts in the summary; skipped files are left out. `/US` and `/UD` on their own keep every record and only choose which paths it shows. Failures are reported on the console and in the exit code either way.
 
@@ -126,7 +128,7 @@ error   /EA: FTP is not supported
 | `warning` | Ignored or without effect; the same files are still copied, removed and changed |
 | `error` | It would change which files are copied, removed or changed. Nothing is copied and the exit code is non-zero |
 
-`--quiet` hides the `ok` lines only. An unknown flag is an error. `profile run` takes no options, so it prints no lines; it still refuses a saved setting this system cannot apply.
+`--quiet` hides the `ok` lines only. An unknown flag is an error. `profile run` takes no copy options; its one option, `--allow-hooks`, prints an `ok` line. It still refuses a saved setting this system cannot apply.
 
 These give a **warning**:
 
@@ -138,7 +140,7 @@ These give a **warning**:
 | `/FC` | `--block-size` | On Windows |
 | `/NC` | `--no-cache` | On Linux and macOS |
 | `/PP` | `--priority` | The priority is refused |
-| `/CCD` `/CLA` | `--check-created`, `--check-last-access` | Without `/TSS`, `/TSD` or `/TSU` |
+| `/CCD` `/CLA` `/CLW` | `--check-created`, `--check-last-access`, `--check-last-write` | Without `/TSS`, `/TSD` or `/TSU` |
 | `/US` and the other log fields | `--log-source-path` and the rest | Without `/QP` |
 
 These give an **error**:

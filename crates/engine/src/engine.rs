@@ -569,7 +569,7 @@ impl CopyEngine {
                     // Only cancel cleanup reads this, so only it pays for the lookup.
                     let created = delete_on_cancel && is_absent(&item.dst);
 
-                    let ok = copy_with_retry(
+                    let attempt = copy_with_retry(
                         worker_id,
                         &item,
                         &*adapter,
@@ -585,9 +585,10 @@ impl CopyEngine {
                     // Remove from active queue and record in history.
                     progress.pop_active(worker_id, &item.src);
                     // A file interrupted by cancel neither failed nor finished.
-                    if !ok && !dry_run && control.is_cancelled() {
+                    if attempt == Attempt::Interrupted {
                         break;
                     }
+                    let ok = attempt == Attempt::Copied;
                     let name = item.src.file_name()
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_default();
@@ -896,7 +897,18 @@ pub fn copy_options(config: &JobConfig) -> CopyOptions {
     }
 }
 
-/// Copy a single work item with retry logic.  Returns `true` on success.
+/// How copying one file ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Attempt {
+    Copied,
+    /// The copy failed and has been counted, even if the job is now cancelled.
+    Failed,
+    /// Cancel stopped the copy: it neither failed nor finished.
+    Interrupted,
+    DryRun,
+}
+
+/// Copy a single work item with retry logic.
 ///
 /// If a non-transient I/O error carries an OS code listed in
 /// `fatal_error_codes`, the `cancelled` flag is set so all workers stop.
@@ -912,13 +924,13 @@ fn copy_with_retry(
     retry_interval_secs: u32,
     control: &JobControl,
     fatal_error_codes: &[i32],
-) -> bool {
+) -> Attempt {
     use std::sync::atomic::Ordering;
 
     if dry_run {
         info!(worker_id, src = %item.src.display(), dst = %item.dst.display(), "dry-run: would copy");
         progress.files_skipped.fetch_add(1, Ordering::Relaxed);
-        return false;
+        return Attempt::DryRun;
     }
 
     let mut attempts = 0u32;
@@ -941,9 +953,9 @@ fn copy_with_retry(
                 }
                 progress.files_copied.fetch_add(1, Ordering::Relaxed);
                 progress.bytes_copied.fetch_add(bytes, Ordering::Relaxed);
-                return true;
+                return Attempt::Copied;
             }
-            Err(FsError::Cancelled) => return false,
+            Err(FsError::Cancelled) => return Attempt::Interrupted,
             Err(e) if e.is_transient() && attempts < retry_count => {
                 attempts += 1;
                 warn!(
@@ -954,7 +966,7 @@ fn copy_with_retry(
                     "transient error; retrying"
                 );
                 if !control.sleep(Duration::from_secs(retry_interval_secs as u64)) {
-                    return false;
+                    return Attempt::Interrupted;
                 }
             }
             Err(e) => {
@@ -975,7 +987,7 @@ fn copy_with_retry(
                         control.cancel();
                     }
                 progress.files_failed.fetch_add(1, Ordering::Relaxed);
-                return false;
+                return Attempt::Failed;
             }
         }
     }

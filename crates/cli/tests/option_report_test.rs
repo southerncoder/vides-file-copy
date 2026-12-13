@@ -378,23 +378,30 @@ fn a_time_field_without_a_time_comparison_warns() {
     const WHY: &str = "has no effect without /TSS, /TSD or /TSU";
 
     let job = Job::new();
-    let output = job.legacy(&["/CCD", "/CLA"]);
+    let output = job.legacy(&["/CCD", "/CLA", "/CLW"]);
     assert!(output.status.success());
     assert_eq!(
         option_lines(&output),
         [
             format!("warning /CCD (--check-created): {WHY}"),
             format!("warning /CLA (--check-last-access): {WHY}"),
+            format!("warning /CLW (--check-last-write): {WHY}"),
         ]
     );
 
-    let output = job.modern(&["--check-created", "--check-last-access", "--quiet"]);
+    let output = job.modern(&[
+        "--check-created",
+        "--check-last-access",
+        "--check-last-write",
+        "--quiet",
+    ]);
     assert!(output.status.success());
     assert_eq!(
         option_lines(&output),
         [
             format!("warning --check-created: {WHY}"),
             format!("warning --check-last-access: {WHY}"),
+            format!("warning --check-last-write: {WHY}"),
         ]
     );
 }
@@ -403,13 +410,14 @@ fn a_time_field_without_a_time_comparison_warns() {
 fn a_time_field_with_a_time_comparison_is_ok() {
     let job = Job::new();
     for predicate in ["/TSS", "/TSD", "/TSU"] {
-        let output = job.legacy(&["/CCD", "/CLA", predicate]);
+        let output = job.legacy(&["/CCD", "/CLA", "/CLW", predicate]);
         assert!(output.status.success(), "{predicate}");
         assert_eq!(
-            option_lines(&output)[..2],
+            option_lines(&output)[..3],
             [
                 "ok      /CCD (--check-created)",
                 "ok      /CLA (--check-last-access)",
+                "ok      /CLW (--check-last-write)",
             ],
             "{predicate}"
         );

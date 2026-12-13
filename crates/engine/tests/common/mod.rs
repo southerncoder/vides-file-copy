@@ -70,6 +70,12 @@ pub fn purge() -> CopyMode {
 pub enum Fault {
     FailCopy(&'static str),
     PanicCopy(&'static str),
+    /// Fail with an OS error code.
+    FailWithCode(&'static str, i32),
+    /// Another thread cancels the job just as this copy fails.
+    CancelThenFail(&'static str, Arc<OnceLock<Arc<JobControl>>>),
+    /// The job is cancelled and the copy is abandoned.
+    Interrupt(&'static str, Arc<OnceLock<Arc<JobControl>>>),
     /// An error worth retrying.
     Transient(&'static str),
     /// Report success after writing the wrong bytes.
@@ -91,6 +97,17 @@ impl FilesystemAdapter for FaultAdapter {
         match &self.fault {
             Fault::FailCopy(n) if name == *n => {
                 Err(FsError::io(dst.display(), std::io::Error::other("injected")))
+            }
+            Fault::FailWithCode(n, code) if name == *n => {
+                Err(FsError::io(dst.display(), std::io::Error::from_raw_os_error(*code)))
+            }
+            Fault::CancelThenFail(n, control) if name == *n => {
+                control.get().expect("control is set before run").cancel();
+                Err(FsError::io(dst.display(), std::io::Error::other("injected")))
+            }
+            Fault::Interrupt(n, control) if name == *n => {
+                control.get().expect("control is set before run").cancel();
+                Err(FsError::Cancelled)
             }
             Fault::PanicCopy(n) if name == *n => panic!("injected panic"),
             Fault::Transient(n) if name == *n => {

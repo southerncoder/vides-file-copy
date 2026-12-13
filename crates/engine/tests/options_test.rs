@@ -3,16 +3,19 @@
 mod common;
 
 use std::fs;
+use std::sync::{Arc, OnceLock};
 
 use common::*;
 use videscopy_domain::policy::{
-    CollisionPolicy, ComparePolicy, ConcurrencyPolicy, CopyMode, LogFields, LoggingPolicy,
-    MetadataPolicy, SizePredicate,
+    CollisionPolicy, ComparePolicy, ConcurrencyPolicy, CopyMode, ErrorPolicy, LogFields,
+    LoggingPolicy, MetadataPolicy, SizePredicate,
 };
 #[cfg(windows)]
 use videscopy_domain::policy::SecurityCopyFields;
 use videscopy_domain::config::{JobConfig, JobConfigBuilder};
 use videscopy_domain::validate::validate;
+use videscopy_domain::JobControl;
+use videscopy_engine::EngineResult;
 
 #[test]
 fn set_date_is_applied() {
@@ -334,6 +337,56 @@ fn failed(records: &[serde_json::Value]) -> Vec<String> {
         .filter(|r| r["event"] == "failed")
         .map(|r| r["source"].as_str().unwrap().to_owned())
         .collect()
+}
+
+#[test]
+fn a_fatal_error_is_in_the_error_log() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, dst) = (tmp.path().join("src"), tmp.path().join("dst"));
+    write(src.join("a.txt"), "a");
+    let log = tmp.path().join("job.log");
+    let builder = job(&[&src], &dst, CopyMode::default())
+        .error(ErrorPolicy { fatal_error_codes: vec![5], ..Default::default() });
+
+    let cfg = with_log(builder, &log, ERROR_LOG());
+    let result = faulty(cfg, Fault::FailWithCode("a.txt", 5)).run().unwrap();
+
+    assert!(result.cancelled);
+    assert_eq!(result.files_failed, 1);
+    let failed = failed(&records(&log));
+    assert!(failed.len() == 1 && failed[0].ends_with("a.txt"), "{failed:?}");
+}
+
+/// Runs a one-file job whose copy cancels it, and returns the result and log.
+fn cancelled_mid_copy(
+    fault: fn(Arc<OnceLock<Arc<JobControl>>>) -> Fault,
+) -> (EngineResult, Vec<serde_json::Value>) {
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, dst) = (tmp.path().join("src"), tmp.path().join("dst"));
+    write(src.join("a.txt"), "a");
+    let log = tmp.path().join("job.log");
+    let cfg = with_log(job(&[&src], &dst, CopyMode::default()), &log, ERROR_LOG());
+    let control = Arc::new(OnceLock::new());
+    let engine = faulty(cfg, fault(Arc::clone(&control)));
+    control.set(engine.control()).ok().unwrap();
+
+    let result = engine.run().unwrap();
+
+    (result, records(&log))
+}
+
+#[test]
+fn a_failure_racing_a_cancel_is_in_the_error_log() {
+    let (result, records) = cancelled_mid_copy(|c| Fault::CancelThenFail("a.txt", c));
+    assert_eq!(result.files_failed, 1);
+    assert_eq!(failed(&records).len(), 1);
+}
+
+#[test]
+fn a_copy_interrupted_by_cancel_is_not_a_failure() {
+    let (result, records) = cancelled_mid_copy(|c| Fault::Interrupt("a.txt", c));
+    assert_eq!(result.files_failed, 0);
+    assert!(failed(&records).is_empty());
 }
 
 #[test]
