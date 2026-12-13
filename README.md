@@ -7,6 +7,16 @@
 
 > **Status: early (0.1.0), no releases yet.** Build it from source. It is tested on Windows and Linux; macOS has not been tested. Try `--dry-run` first, and keep a backup of anything you cannot afford to lose.
 
+## Screenshots
+
+The desktop app, shown on Linux.
+
+![Main window after a finished copy: source and destination, totals and a list of copied files](docs/images/main.png)
+
+| Profile paths | Copy method |
+|---|---|
+| ![New profile dialog with source and destination folders](docs/images/profile-paths.png) | ![New profile dialog with purge, move, verify and dry run switches](docs/images/profile-method.png) |
+
 ## Why
 
 Copy tools are easy to write and easy to lose data with. VideCopy keeps the familiar Robocopy/RichCopy options and is cautious about anything destructive.
