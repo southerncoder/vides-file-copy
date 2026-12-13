@@ -1,12 +1,10 @@
 ﻿use anyhow::Result;
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 
 mod args;
 mod compat;
 mod init;
 mod profile;
-// Nothing calls the table until option lines are printed from `cli`.
-#[allow(dead_code)]
 mod report;
 
 /// VidesCopy — high-performance parallel file copy utility.
@@ -178,6 +176,23 @@ fn fmt_bytes(bytes: u64) -> String {
     }
 }
 
+/// Option lines for the subcommand that accepted `args`.
+fn modern_lines(
+    matches: &clap::ArgMatches,
+    args: &[std::ffi::OsString],
+) -> Vec<(report::Status, String)> {
+    let mut command = &App::command();
+    let mut matches = matches;
+    while let Some((name, sub_matches)) = matches.subcommand() {
+        let Some(sub_command) = command.find_subcommand(name) else {
+            break;
+        };
+        command = sub_command;
+        matches = sub_matches;
+    }
+    report::modern_lines(command, args, cfg!(windows))
+}
+
 fn main() -> Result<()> {
     // Parsing this many options overflows the 1 MiB main thread of a Windows
     // debug build, so the work runs on a thread with a larger stack.
@@ -191,18 +206,42 @@ fn cli() -> Result<()> {
     // #6.61 — Legacy compatibility mode: detect flat-flag invocations that
     // predate the modern subcommand structure and translate them on the fly.
     let translated;
-    let effective_args: &[std::ffi::OsString] = if compat::is_legacy(&raw_args) {
+    let (effective_args, legacy): (&[std::ffi::OsString], _) = if compat::is_legacy(&raw_args) {
         eprintln!(
             "DEPRECATION: legacy RichCopy flag syntax detected. \
              Please migrate to: videscopy copy <SOURCE> --destination <DEST> [OPTIONS]\n"
         );
         translated = compat::translate(&raw_args).map_err(|e| anyhow::anyhow!(e))?;
-        &translated
+        (&translated.args, Some(&translated.typed))
     } else {
-        &raw_args
+        (&raw_args, None)
     };
+    let legacy = legacy.map(|typed| report::legacy_lines(typed, cfg!(windows)));
 
-    let app = App::parse_from(effective_args);
+    let matches = match App::command().try_get_matches_from(effective_args) {
+        Ok(matches) => matches,
+        Err(error) => {
+            // The parser never saw the refused legacy flags, so name them first.
+            let mut refused = legacy.unwrap_or_default();
+            refused.retain(|(status, _)| matches!(status, report::Status::Error(_)));
+            report::print(&refused, false);
+            error.exit();
+        }
+    };
+    let app = App::from_arg_matches(&matches)?;
+
+    // Every typed option is reported before anything runs.
+    let lines = legacy.unwrap_or_else(|| modern_lines(&matches, effective_args));
+    let quiet = match &app.command {
+        Command::Copy { opts } => opts.quiet,
+        Command::Profile {
+            action: ProfileAction::Save { opts, .. },
+        } => opts.quiet,
+        Command::Profile { .. } => false,
+    };
+    if report::print(&lines, quiet) {
+        std::process::exit(1);
+    }
 
     match app.command {
         Command::Copy { opts } => {

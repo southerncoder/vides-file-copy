@@ -1,5 +1,12 @@
 //! What became of each typed option: the status table and its line format.
 
+use std::ffi::OsString;
+
+use clap::{Arg, ArgAction, CommandFactory};
+
+use crate::args::Cli;
+use crate::compat;
+
 /// What became of a typed option.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Status {
@@ -32,7 +39,7 @@ pub fn status_for(arg_id: &str, windows: bool) -> Option<Status> {
         | "copy_if_src_larger" | "copy_if_ts_same" | "copy_if_ts_diff" | "copy_if_src_newer"
         | "not_exists" | "exists_only" | "check_last_write" | "force_overwrite"
         | "include_after" | "include_before" | "exclude_after" | "exclude_before" | "set_date"
-        | "collision" | "cancel_cleanup" => Status::Ok,
+        | "collision" | "cancel_cleanup" | "allow_hooks" => Status::Ok,
 
         "queue_depth" | "search_threads" | "file_threads" | "serialize_io" | "priority"
         | "check_created" | "check_last_access" | "error_log" | "log_source_path"
@@ -118,11 +125,96 @@ pub fn format_line(status: &Status, typed: &str, long: Option<&str>) -> String {
     line
 }
 
+/// The arguments of `command` named by one command-line token, each with the
+/// spelling typed. A cluster of short flags such as `-nP` names several.
+fn named_by<'a>(command: &'a clap::Command, token: &str) -> Vec<(&'a Arg, String)> {
+    if let Some(long) = token.strip_prefix("--") {
+        let long = long.split('=').next().unwrap_or(long);
+        return command
+            .get_arguments()
+            .find(|arg| arg.get_long() == Some(long))
+            .map(|arg| (arg, format!("--{long}")))
+            .into_iter()
+            .collect();
+    }
+
+    let mut named = Vec::new();
+    for short in token.strip_prefix('-').unwrap_or_default().chars() {
+        let Some(arg) = command.get_arguments().find(|arg| arg.get_short() == Some(short)) else {
+            break;
+        };
+        named.push((arg, format!("-{short}")));
+        // What follows a flag that takes a value is the value.
+        if matches!(arg.get_action(), ArgAction::Set | ArgAction::Append) {
+            break;
+        }
+    }
+    named
+}
+
+/// Lines for options given in modern syntax, in typed order. `command` is the
+/// subcommand that accepted `args`. The raw arguments are read, not clap's
+/// matches, because only they hold the spelling typed.
+pub fn modern_lines(
+    command: &clap::Command,
+    args: &[OsString],
+    windows: bool,
+) -> Vec<(Status, String)> {
+    args.iter()
+        .map(|arg| arg.to_string_lossy())
+        .take_while(|token| token != "--")
+        .flat_map(|token| named_by(command, &token))
+        // The destination is not an option.
+        .filter(|(arg, _)| arg.get_id().as_str() != "destination")
+        .filter_map(|(arg, typed)| {
+            let status = status_for(arg.get_id().as_str(), windows)?;
+            let line = format_line(&status, &typed, None);
+            Some((status, line))
+        })
+        .collect()
+}
+
+/// Lines for the flags of a legacy command line, in typed order.
+pub fn legacy_lines(typed: &[compat::Typed], windows: bool) -> Vec<(Status, String)> {
+    let command = Cli::command();
+    let mut lines = Vec::new();
+
+    for flag in typed {
+        let status = match (&flag.problem, flag.long) {
+            (Some(problem), _) => Some(problem.clone()),
+            (None, Some(long)) => named_by(&command, long)
+                .first()
+                .and_then(|(arg, _)| status_for(arg.get_id().as_str(), windows)),
+            // A modern flag in a legacy command. An unknown one gets no line
+            // here: clap rejects it with its own message.
+            (None, None) if flag.token.starts_with('-') => {
+                lines.extend(modern_lines(&command, &[OsString::from(&flag.token)], windows));
+                continue;
+            }
+            // /QA
+            (None, None) => Some(Status::Ok),
+        };
+        if let Some(status) = status {
+            let line = format_line(&status, &flag.token, flag.long);
+            lines.push((status, line));
+        }
+    }
+    lines
+}
+
+/// Prints to stderr; returns true if any line is an error.
+pub fn print(lines: &[(Status, String)], quiet: bool) -> bool {
+    for (status, line) in lines {
+        if !(quiet && *status == Status::Ok) {
+            eprintln!("{line}");
+        }
+    }
+    lines.iter().any(|(status, _)| matches!(status, Status::Error(_)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::args::Cli;
-    use clap::CommandFactory;
 
     fn assert_on_both(ids: &[&str], status: Status) {
         for id in ids {
@@ -225,6 +317,20 @@ mod tests {
             &["security_same_skip", "security_diff_copy"],
             security_error,
         );
+    }
+
+    #[test]
+    fn every_legacy_flag_gets_a_line() {
+        let flags: Vec<compat::Typed> = compat::legacy_flags()
+            .map(|(token, long)| compat::Typed {
+                token: token.to_owned(),
+                long: Some(long),
+                problem: None,
+            })
+            .collect();
+        for windows in [true, false] {
+            assert_eq!(legacy_lines(&flags, windows).len(), flags.len());
+        }
     }
 
     #[test]
