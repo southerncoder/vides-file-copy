@@ -86,9 +86,9 @@ fn unsupported_settings_are_refused_or_warned_about() {
 
     let mut cfg = base().build().unwrap();
     cfg.concurrency.search_threads = 8;
-    cfg.concurrency.serialize_disk_access = true;
+    cfg.concurrency.per_file_copy_threads = 4;
     let warnings = validate(&cfg).unwrap().join("\n");
-    assert!(warnings.contains("search threads") && warnings.contains("serialize"), "{warnings}");
+    assert!(warnings.contains("search threads") && warnings.contains("per-file"), "{warnings}");
 
     let mut cfg = base().build().unwrap();
     cfg.metadata.copy_security = true;

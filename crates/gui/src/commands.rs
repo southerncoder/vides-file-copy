@@ -711,9 +711,9 @@ mod tests {
             .destination("b")
             .build()
             .unwrap();
-        config.concurrency.serialize_disk_access = true;
+        config.concurrency.search_threads = 8;
         let warnings = job_warnings(&serde_json::to_string(&config).unwrap()).unwrap();
-        assert!(warnings[0].contains("serialize"), "{warnings:?}");
+        assert!(warnings[0].contains("search threads"), "{warnings:?}");
     }
 
     #[test]

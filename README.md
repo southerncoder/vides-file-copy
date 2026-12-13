@@ -106,7 +106,6 @@ These are accepted so that old commands keep running, but **have no effect**. Th
 |---|---|---|
 | `/TS` | `--search-threads` | Ignored |
 | `/TP` | `--file-threads` | Ignored |
-| `/SZ` | `--serialize-io` | Ignored |
 | `/PP` | `--priority` | Ignored |
 | `/FC` | `--block-size` | Ignored on Windows only |
 | `/CCD`, `/CLA` | `--check-created`, `--check-last-access` | Last write time is compared instead |

@@ -119,7 +119,7 @@ pub struct Cli {
     #[arg(long = "file-threads", value_name = "N", default_value = "1")]
     pub file_threads: u32,
 
-    /// /SZ — serialize all disk I/O to a single stream (reduces seek thrash).
+    /// /SZ — copy one file at a time (reduces seek thrash).
     #[arg(long = "serialize-io")]
     pub serialize_io: bool,
 

@@ -38,9 +38,6 @@ pub fn validate(config: &JobConfig) -> Result<Vec<String>, String> {
     if concurrency.per_file_copy_threads != default.per_file_copy_threads {
         ignored.push("per-file copy threads");
     }
-    if concurrency.serialize_disk_access {
-        ignored.push("serialize disk access");
-    }
     if concurrency.process_priority != ProcessPriority::Normal {
         ignored.push("process priority");
     }
@@ -112,6 +109,13 @@ mod tests {
         let mut config = job();
         config.concurrency.no_system_cache = true;
         assert_eq!(validate(&config), Ok(vec!["ignored setting: bypass system cache".into()]));
+    }
+
+    #[test]
+    fn serialized_disk_access_is_applied() {
+        let mut config = job();
+        config.concurrency.serialize_disk_access = true;
+        assert_eq!(validate(&config), Ok(vec![]));
     }
 
     #[test]

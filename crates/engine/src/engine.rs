@@ -10,7 +10,7 @@ use anyhow::{Context, Result};
 use crossbeam_channel::{bounded, Receiver};
 use tracing::{error, info, warn};
 
-use videscopy_domain::JobControl;
+use videscopy_domain::{ConcurrencyPolicy, JobControl};
 use videscopy_domain::config::JobConfig;
 use videscopy_domain::validate::validate;
 use videscopy_domain::policy::{CollisionPolicy, VerifyPolicy};
@@ -463,7 +463,7 @@ impl CopyEngine {
         drop(work_tx);
 
         // ── Stage 2: Copy workers ─────────────────────────────────────────────
-        let copy_threads = config.concurrency.directory_copy_threads.max(1) as usize;
+        let copy_threads = copy_workers(&config.concurrency);
         let copy_options = copy_options(&config);
         // A move deletes the source, so it always verifies first.
         let need_verify = !matches!(config.verify, VerifyPolicy::None)
@@ -813,6 +813,15 @@ fn map_to_destination(src: &Path, config: &JobConfig) -> PathBuf {
     }
 }
 
+/// How many files are copied at once. /SZ allows only one.
+fn copy_workers(concurrency: &ConcurrencyPolicy) -> usize {
+    if concurrency.serialize_disk_access {
+        1
+    } else {
+        concurrency.directory_copy_threads.max(1) as usize
+    }
+}
+
 /// The per-file options a job copies with.
 pub fn copy_options(config: &JobConfig) -> CopyOptions {
     CopyOptions {
@@ -984,7 +993,16 @@ pub fn substitute_hook_tokens(
 
 #[cfg(test)]
 mod tests {
-    use super::{is_absent, substitute_hook_tokens};
+    use super::{copy_workers, is_absent, substitute_hook_tokens};
+    use videscopy_domain::ConcurrencyPolicy;
+
+    #[test]
+    fn serialized_disk_access_copies_one_file_at_a_time() {
+        let mut policy = ConcurrencyPolicy { directory_copy_threads: 8, ..Default::default() };
+        assert_eq!(copy_workers(&policy), 8);
+        policy.serialize_disk_access = true;
+        assert_eq!(copy_workers(&policy), 1);
+    }
 
     #[test]
     fn only_not_found_means_nothing_is_there() {

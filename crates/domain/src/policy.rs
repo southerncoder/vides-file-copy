@@ -219,7 +219,7 @@ pub struct ConcurrencyPolicy {
     pub search_cache_depth: usize,
     /// /NC — bypass OS cache (FILE_FLAG_NO_BUFFERING / O_DIRECT)
     pub no_system_cache: bool,
-    /// /SZ — serialize all I/O to a single device (per-device semaphore)
+    /// /SZ — copy one file at a time.
     pub serialize_disk_access: bool,
     /// /PP — process priority (0=idle … 5=realtime)
     pub process_priority: ProcessPriority,
