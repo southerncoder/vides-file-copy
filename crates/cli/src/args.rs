@@ -479,7 +479,8 @@ pub struct Cli {
 
     // ── Cancellation cleanup (ENH-07) ─────────────────────────────────────
     /// ENH-07 — what to do with already-copied files when job is cancelled.
-    /// One of: leave (default), delete.
+    /// One of: leave (default), delete. `delete` removes only files the job
+    /// added; a file that replaced an existing one is kept.
     #[arg(long = "cancel-cleanup", value_name = "POLICY", default_value = "leave",
           value_parser = parse_cancel_cleanup)]
     pub cancel_cleanup: CancelCleanup,

@@ -114,7 +114,8 @@ fn nested_source_and_destination_are_refused() {
     }
 }
 
-#[cfg(unix)]
+// Not macOS: APFS refuses names that are not UTF-8.
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn non_utf8_names_survive_copy_and_purge() {
     use std::ffi::OsStr;
@@ -164,4 +165,22 @@ fn cancel_with_delete_keeps_a_file_that_replaced_an_older_one() {
 
     // Removing it would leave the destination with neither version.
     assert_eq!(read(l.dst.join("a.txt")), "a");
+}
+
+#[test]
+fn cancel_with_delete_does_not_verify_what_it_removed() {
+    let l = layout();
+    let mode = CopyMode { verify_after_copy: true, ..Default::default() };
+    let cfg = job(&[&l.src], &l.dst, mode)
+        .cancellation(CancellationPolicy { cleanup: CancelCleanup::Delete })
+        .build()
+        .unwrap();
+    let control = Arc::new(OnceLock::new());
+    let engine = faulty(cfg, Fault::CancelAfter("a.txt", Arc::clone(&control)));
+    control.set(engine.control()).ok().unwrap();
+
+    let result = engine.run().unwrap();
+
+    assert!(!l.dst.join("a.txt").exists());
+    assert_eq!(result.verify.map_or(0, |v| v.files_failed), 0);
 }

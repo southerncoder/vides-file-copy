@@ -113,6 +113,9 @@ impl CopyEngine {
             warn!("{warning}");
         }
 
+        // A job that will be refused must not run the user's commands first.
+        ensure_no_overlap(config)?;
+
         // Pre-copy hook.
         if let Some(hook) = &config.scheduling.pre_copy_command
             && !config.dry_run
@@ -139,6 +142,7 @@ impl CopyEngine {
         }
 
         // Copying a tree into itself truncates files and lets purge eat sources.
+        // Checked again: a hook or a source that appeared late can change paths.
         ensure_no_overlap(config)?;
 
         // Held until the job ends. A dry run writes nothing, not even this.
@@ -289,6 +293,9 @@ impl CopyEngine {
             let defer = may_collide && collision == CollisionPolicy::Overwrite;
             let mut deferred: Vec<Option<WorkItem>> = Vec::new();
             let mut links = LinkCheck::new(&config_for_router.destination);
+            // Failures behind a destination link. Purge never enters a link, so
+            // unlike other failures these do not make it unsafe.
+            let mut behind_links = 0u64;
 
             for entry in &walk_rx {
                 if !control_for_router.checkpoint() {
@@ -307,8 +314,16 @@ impl CopyEngine {
                         protected.insert(path_key(&dst));
                         continue;
                     }
+                    if links.behind(&dst) {
+                        behind_links += 1;
+                        progress_for_router.files_failed.fetch_add(1, Ordering::Relaxed);
+                        record(&progress_for_router, &entry.path, 0, CopyOutcome::Failed);
+                        if let Some(log) = &log_for_router {
+                            log.file("failed", &entry.path, Some(&dst), 0);
+                        }
+                        continue;
+                    }
                     if !config_for_router.dry_run
-                        && !links.behind(&dst)
                         && let Err(e) = std::fs::create_dir_all(&dst)
                     {
                         warn!(path = %dst.display(), error = %e, "failed to create directory");
@@ -347,11 +362,19 @@ impl CopyEngine {
                 if links.behind(&dst) {
                     error!(src = %entry.path.display(), dst = %dst.display(),
                            "a destination folder is a link; not writing through it");
+                    behind_links += 1;
                     progress_for_router.files_failed.fetch_add(1, Ordering::Relaxed);
                     record(&progress_for_router, &entry.path, entry.size, CopyOutcome::Failed);
                     if let Some(log) = &log_for_router {
                         log.file("failed", &entry.path, Some(&dst), entry.size);
                     }
+                    continue;
+                }
+
+                if config_for_router.dry_run && is_special(&entry) {
+                    error!(src = %entry.path.display(), "not a regular file; it will not be copied");
+                    progress_for_router.files_failed.fetch_add(1, Ordering::Relaxed);
+                    record(&progress_for_router, &entry.path, entry.size, CopyOutcome::Failed);
                     continue;
                 }
 
@@ -422,7 +445,7 @@ impl CopyEngine {
                 }
             }
             drop(work_tx_clone);
-            protected
+            (protected, behind_links)
         });
 
         drop(work_tx);
@@ -498,7 +521,8 @@ impl CopyEngine {
                         worker_id,
                     });
 
-                    let created = item.dst.symlink_metadata().is_err();
+                    // Only cancel cleanup reads this, so only it pays for the lookup.
+                    let created = delete_on_cancel && is_absent(&item.dst);
 
                     let ok = copy_with_retry(
                         worker_id,
@@ -543,7 +567,7 @@ impl CopyEngine {
                         log.file(event, &item.src, Some(&item.dst), item.size);
                     }
 
-                    if ok && (need_verify || (delete_on_cancel && created)) {
+                    if ok && (need_verify || created) {
                         copied_pairs.push(CopiedPair {
                             created,
                             stamp: stamp(&item.src),
@@ -587,14 +611,17 @@ impl CopyEngine {
                 // Only what this job added: removing a file that replaced an older
                 // one would leave neither, and one whose source is gone is the
                 // only copy left.
-                let added = verify_pairs.iter().filter(|p| p.created && p.src.exists());
-                for CopiedPair { dst, .. } in added {
+                verify_pairs.retain(|CopiedPair { src, dst, created, .. }| {
+                    if !(*created && src.exists()) {
+                        return true;
+                    }
                     if let Err(e) = std::fs::remove_file(dst) {
                         warn!(path = %dst.display(), error = %e, "cancel cleanup: failed to delete");
-                    } else {
-                        info!(path = %dst.display(), "cancel cleanup: deleted copied file");
+                        return true;
                     }
-                }
+                    info!(path = %dst.display(), "cancel cleanup: deleted copied file");
+                    false
+                });
             }
 
         // ── Purge pass ────────────────────────────────────────────────────────
@@ -602,9 +629,9 @@ impl CopyEngine {
         if need_purge {
             // A partial expected set would mark good files as orphans.
             match &routed {
-                Ok(protected)
+                Ok((protected, behind_links))
                     if walk_complete
-                        && progress.files_failed.load(Ordering::Relaxed) == 0
+                        && progress.files_failed.load(Ordering::Relaxed) == *behind_links
                         && !self.control.is_cancelled() =>
                 {
                     let expected = expected_dsts.lock().unwrap();
@@ -719,6 +746,18 @@ impl CopyEngine {
 
         Ok(result)
     }
+}
+
+/// A pipe, socket or device: something a copy must not open.
+fn is_special(entry: &WalkEntry) -> bool {
+    !entry.is_dir
+        && !entry.is_symlink
+        && std::fs::metadata(&entry.path).is_ok_and(|m| !m.is_file() && !m.is_dir())
+}
+
+/// Whether nothing is at `path`.
+fn is_absent(path: &Path) -> bool {
+    path.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
 }
 
 /// A file that was copied and still needs verifying or deleting.
@@ -933,7 +972,21 @@ pub fn substitute_hook_tokens(
 
 #[cfg(test)]
 mod tests {
-    use super::substitute_hook_tokens;
+    use super::{is_absent, substitute_hook_tokens};
+
+    #[test]
+    fn only_not_found_means_nothing_is_there() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("file");
+        std::fs::write(&file, "x").unwrap();
+        assert!(is_absent(&tmp.path().join("missing")));
+        assert!(!is_absent(&file));
+        // A path the system cannot look up: the answer is unknown, not "no".
+        #[cfg(unix)]
+        assert!(!is_absent(&file.join("child")));
+        #[cfg(windows)]
+        assert!(!is_absent(&tmp.path().join("a?b")));
+    }
 
     // ── Phase 8 (#8.13) — Pre-command token substitution ──────────────────────
 

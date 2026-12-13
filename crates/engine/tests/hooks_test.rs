@@ -36,3 +36,26 @@ fn dry_run_runs_no_hooks() {
     assert!(!tmp.path().join("ran-pre").exists());
     assert!(!tmp.path().join("ran-post").exists());
 }
+
+#[test]
+fn a_refused_job_runs_no_hook() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("src");
+    write(src.join("a.txt"), "a");
+    let marker = tmp.path().join("ran");
+    #[cfg(windows)]
+    let (executable, mut args) = ("cmd", vec!["/C".to_string(), "mkdir".to_string()]);
+    #[cfg(not(windows))]
+    let (executable, mut args) = ("mkdir", Vec::<String>::new());
+    args.push(marker.display().to_string());
+    let cfg = job(&[&src], &src.join("inside"), CopyMode::default())
+        .scheduling(SchedulingPolicy {
+            pre_copy_command: Some(HookCommand { executable: executable.into(), args }),
+            ..Default::default()
+        })
+        .build()
+        .unwrap();
+
+    assert!(engine(cfg).run().is_err());
+    assert!(!marker.exists());
+}

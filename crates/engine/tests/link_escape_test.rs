@@ -86,7 +86,9 @@ fn copy_does_not_write_through_a_destination_folder_link() {
         let result = run(plain(&l, CopyMode::default()));
 
         assert_eq!(snapshot(&l.decoy), before, "{deep}");
-        assert_eq!(result.files_failed, 1, "{deep}");
+        // The file, and each folder that could not be made behind the link.
+        let folders = deep.matches('/').count() as u64 - 1;
+        assert_eq!(result.files_failed, 1 + folders, "{deep}");
         assert_eq!(read(l.dst.join("keep.txt")), "keep");
     }
 }
@@ -159,4 +161,43 @@ fn the_lock_file_is_not_created_through_a_link() {
 
     assert!(result.is_err());
     assert_eq!(snapshot(&l.decoy), before);
+}
+
+#[test]
+fn a_linked_folder_does_not_switch_purge_off() {
+    let l = layout();
+    write(l.src.join("sub/a.txt"), "new");
+    symlink(&l.decoy, l.dst.join("sub")).unwrap();
+    write(l.dst.join("orphan.txt"), "orphan");
+    let before = snapshot(&l.decoy);
+
+    let result = run(plain(&l, purge()));
+
+    assert_eq!(result.files_purged, 1);
+    assert!(!l.dst.join("orphan.txt").exists());
+    assert_eq!(snapshot(&l.decoy), before);
+    assert!(!result.is_success());
+}
+
+#[test]
+fn an_empty_folder_behind_a_link_is_a_failure() {
+    let l = layout();
+    fs::create_dir_all(l.src.join("sub/a/b")).unwrap();
+    symlink(&l.decoy, l.dst.join("sub")).unwrap();
+    let before = snapshot(&l.decoy);
+
+    let result = run(plain(&l, CopyMode::default()));
+
+    assert!(!result.is_success());
+    assert_eq!(snapshot(&l.decoy), before);
+}
+
+#[test]
+fn a_dry_run_reports_a_named_pipe() {
+    let l = layout();
+    let made = std::process::Command::new("mkfifo").arg(l.src.join("pipe")).status().unwrap();
+    assert!(made.success());
+    let cfg = job(&[&l.src], &l.dst, CopyMode::default()).dry_run(true).build().unwrap();
+
+    assert_eq!(run(cfg).files_failed, 1);
 }
