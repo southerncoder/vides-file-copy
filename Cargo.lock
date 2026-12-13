@@ -4713,6 +4713,7 @@ dependencies = [
  "anyhow",
  "crossbeam-channel",
  "ignore",
+ "libc",
  "same-file",
  "tempfile",
  "thiserror 2.0.18",

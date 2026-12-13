@@ -97,7 +97,9 @@ pub(crate) fn renamed_destination(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(any(windows, target_os = "macos"))]
     use super::path_key;
+    #[cfg(any(windows, target_os = "macos"))]
     use std::path::Path;
 
     #[cfg(any(windows, target_os = "macos"))]

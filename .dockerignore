@@ -1,0 +1,7 @@
+target
+.cargo
+.git
+.tokensave
+.superpowers
+analysis
+**/*.exe

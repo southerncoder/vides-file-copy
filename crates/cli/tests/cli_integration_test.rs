@@ -294,6 +294,7 @@ fn copy_threads_flag_accepted() {
 }
 
 /// --no-cache accepted without error.
+#[cfg(windows)]
 #[test]
 fn copy_no_cache_flag_accepted() {
     let src = tempdir();
@@ -806,6 +807,7 @@ fn compat_purge_flag_translated() {
 }
 
 /// Legacy /CT /TD /NC flags are all translated correctly.
+#[cfg(windows)]
 #[test]
 fn compat_multiple_flags_translated() {
     let src = tempdir();
@@ -819,6 +821,24 @@ fn compat_multiple_flags_translated() {
         .assert()
         .success()
         .stderr(predicates::str::contains("DEPRECATION"));
+}
+
+/// Elsewhere there is no uncached copy, so asking for one is refused.
+#[cfg(not(windows))]
+#[test]
+fn no_cache_is_refused_off_windows() {
+    let src = tempdir();
+    let dst = tempdir();
+    fs::write(src.path().join("b.txt"), b"b").unwrap();
+
+    richcopy()
+        .args(["copy", src.path().to_str().unwrap(),
+               "--destination", dst.path().to_str().unwrap(),
+               "--no-cache"])
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("only supported on Windows"));
+    assert!(!dst.path().join("b.txt").exists());
 }
 
 /// Legacy invocation with an unknown slash-flag: it is skipped and the copy succeeds.

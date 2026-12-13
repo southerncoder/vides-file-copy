@@ -6,8 +6,10 @@ use std::fs;
 
 use common::*;
 use videcopy_domain::policy::{
-    CopyMode, LoggingPolicy, MetadataPolicy, SecurityCopyFields,
+    CopyMode, LoggingPolicy, MetadataPolicy,
 };
+#[cfg(windows)]
+use videcopy_domain::policy::SecurityCopyFields;
 use videcopy_domain::validate::validate;
 
 #[test]
