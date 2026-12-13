@@ -12,7 +12,8 @@ loss first, RichCopy parity second (assumption, to be corrected if wrong).
 
 ## Non-goals
 - Paid or automatic CI.
-- macOS. It stays unverified.
+- macOS in Docker. It is checked later on the owner's Mac, once the repository
+  has a remote to clone from. Until then it stays unverified.
 - Windows-only behaviour in Docker (CopyFileExW, ACLs, long paths, share modes).
   Those tests keep running on the host, in temporary folders, as today.
 
