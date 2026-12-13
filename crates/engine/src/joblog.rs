@@ -1,5 +1,6 @@
 //! The job's log file: one NDJSON line per file, then a summary. When log
-//! fields are selected, the log holds only those.
+//! fields are selected, the log holds only those; selecting only paths keeps every
+//! record.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -14,8 +15,9 @@ use videscopy_verify_log::log::{FileLogSink, LogRecord, LogSink};
 pub(crate) struct JobLog {
     pub path: PathBuf,
     sink: Mutex<FileLogSink>,
-    /// `None` when nothing was selected: everything is logged.
-    selected: Option<LogFields>,
+    fields: LogFields,
+    /// Something other than a path was selected, so only that is logged.
+    narrowed: bool,
     opened: Instant,
 }
 
@@ -44,13 +46,15 @@ impl JobLog {
         let path = PathBuf::from(file);
         let sink = FileLogSink::open(&path, logging.mode == LogMode::Append)
             .with_context(|| format!("cannot open log file {file}"))?;
-        let selected = (logging.fields != LogFields::default()).then(|| logging.fields.clone());
-        Ok(Some(Self { path, sink: Mutex::new(sink), selected, opened: Instant::now() }))
+        let fields = logging.fields.clone();
+        let paths_cleared = LogFields { source_path: false, dest_path: false, ..fields.clone() };
+        let narrowed = paths_cleared != LogFields::default();
+        Ok(Some(Self { path, sink: Mutex::new(sink), fields, narrowed, opened: Instant::now() }))
     }
 
     pub(crate) fn file(&self, event: &'static str, source: &Path, destination: Option<&Path>, bytes: u64) {
-        let (mut with_source, mut with_destination) = (true, true);
-        if let Some(fields) = &self.selected {
+        let fields = &self.fields;
+        if self.narrowed {
             let wanted = match event {
                 "copied" => fields.copied_files,
                 "purged" => fields.purged_file_list,
@@ -60,10 +64,13 @@ impl JobLog {
             if !wanted {
                 return;
             }
-            // A record with no destination keeps its only path.
-            with_source = fields.source_path || !fields.dest_path || destination.is_none();
-            with_destination = fields.dest_path;
         }
+        // With neither path selected, a narrowed log names the source.
+        let (with_source, with_destination) = match (fields.source_path, fields.dest_path) {
+            (false, false) => (true, !self.narrowed),
+            // A record with no destination keeps its only path.
+            (source, dest) => (source || destination.is_none(), dest),
+        };
         let level = if event == "failed" { "ERROR" } else { "INFO" };
         let mut record = LogRecord::new(level, event).bytes(bytes);
         if with_source {
@@ -75,9 +82,18 @@ impl JobLog {
         self.write(record);
     }
 
+    /// A failure other than a copy's. Only an error log records these, so the
+    /// log with no selection stays as it was.
+    pub(crate) fn other_failure(&self, source: &Path, destination: Option<&Path>) {
+        if self.fields.error_file {
+            self.file("failed", source, destination, 0);
+        }
+    }
+
     pub(crate) fn summary(&self, totals: &Totals) {
         let record = LogRecord::new("INFO", "summary");
-        let Some(fields) = &self.selected else {
+        let fields = &self.fields;
+        if !self.narrowed {
             self.write(record.detail(format!(
                 "copied={} skipped={} failed={} purged={} bytes={}",
                 totals.copied, totals.skipped, totals.failed, totals.purged, totals.bytes,

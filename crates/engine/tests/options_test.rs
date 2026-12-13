@@ -6,10 +6,12 @@ use std::fs;
 
 use common::*;
 use videscopy_domain::policy::{
-    ComparePolicy, CopyMode, LogFields, LoggingPolicy, MetadataPolicy, SizePredicate,
+    CollisionPolicy, ComparePolicy, ConcurrencyPolicy, CopyMode, LogFields, LoggingPolicy,
+    MetadataPolicy, SizePredicate,
 };
 #[cfg(windows)]
 use videscopy_domain::policy::SecurityCopyFields;
+use videscopy_domain::config::{JobConfig, JobConfigBuilder};
 use videscopy_domain::validate::validate;
 
 #[test]
@@ -306,4 +308,208 @@ fn the_summary_holds_only_the_selected_counts() {
     let records = logged(LogFields { elapsed_time: true, ..none() });
     assert!(records[0]["elapsed_ms"].is_u64(), "{}", records[0]);
     assert!(records[0].get("detail").is_none(), "{}", records[0]);
+}
+
+const ERROR_LOG: fn() -> LogFields = || LogFields { error_file: true, ..Default::default() };
+
+fn with_log(
+    builder: JobConfigBuilder,
+    log: &std::path::Path,
+    fields: LogFields,
+) -> JobConfig {
+    builder
+        .logging(LoggingPolicy {
+            log_file: Some(log.to_string_lossy().into_owned()),
+            fields,
+            ..Default::default()
+        })
+        .build()
+        .unwrap()
+}
+
+/// The sources of the `failed` records.
+fn failed(records: &[serde_json::Value]) -> Vec<String> {
+    records
+        .iter()
+        .filter(|r| r["event"] == "failed")
+        .map(|r| r["source"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn an_unreadable_source_is_in_the_error_log_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, dst) = (tmp.path().join("missing"), tmp.path().join("dst"));
+    let run = |fields| {
+        let log = tmp.path().join("job.log");
+        let cfg = with_log(job(&[&src], &dst, CopyMode::default()), &log, fields);
+        assert_eq!(engine(cfg).run().unwrap().files_failed, 1);
+        let records = records(&log);
+        fs::remove_file(&log).unwrap();
+        records
+    };
+
+    let records = run(ERROR_LOG());
+    assert_eq!(events(&records), ["failed"]);
+    assert!(failed(&records)[0].ends_with("missing"));
+
+    assert_eq!(events(&run(LogFields::default())), ["summary"]);
+}
+
+#[test]
+fn a_collision_abort_is_in_the_error_log() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (one, two) = (tmp.path().join("one"), tmp.path().join("two"));
+    write(one.join("same.txt"), "1");
+    write(two.join("same.txt"), "2");
+    let log = tmp.path().join("job.log");
+    let mode = CopyMode { consolidate: true, ..Default::default() };
+    let builder = job(&[&one, &two], &tmp.path().join("dst"), mode)
+        .collision(CollisionPolicy::Abort);
+
+    engine(with_log(builder, &log, ERROR_LOG())).run().unwrap();
+
+    let failed = failed(&records(&log));
+    assert!(failed.len() == 1 && failed[0].ends_with("same.txt"), "{failed:?}");
+}
+
+#[test]
+fn a_verify_mismatch_is_in_the_error_log() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, dst) = (tmp.path().join("src"), tmp.path().join("dst"));
+    write(src.join("a.txt"), "a");
+    let log = tmp.path().join("job.log");
+    let mode = CopyMode { verify_after_copy: true, ..Default::default() };
+    let cfg = with_log(job(&[&src], &dst, mode), &log, ERROR_LOG());
+
+    faulty(cfg, Fault::Corrupt("a.txt")).run().unwrap();
+
+    let failed = failed(&records(&log));
+    assert!(failed.len() == 1 && failed[0].ends_with("a.txt"), "{failed:?}");
+}
+
+#[test]
+fn a_moved_source_that_changed_is_in_the_error_log() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, dst) = (tmp.path().join("src"), tmp.path().join("dst"));
+    write(src.join("a.txt"), "a");
+    write(src.join("b.txt"), "b");
+    let log = tmp.path().join("job.log");
+    let mode = CopyMode { move_files: true, ..Default::default() };
+    let builder = job(&[&src], &dst, mode).concurrency(ConcurrencyPolicy {
+        serialize_disk_access: true,
+        ..Default::default()
+    });
+
+    let cfg = with_log(builder, &log, ERROR_LOG());
+    let result = faulty(cfg, Fault::TouchPrevious(Default::default())).run().unwrap();
+
+    assert_eq!(result.files_failed, 1);
+    assert_eq!(failed(&records(&log)).len(), 1);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_moved_source_that_cannot_be_deleted_is_in_the_error_log() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, dst) = (tmp.path().join("src"), tmp.path().join("dst"));
+    write(src.join("a.txt"), "a");
+    // Share reading only, so deleting is refused.
+    let _held = fs::File::options().read(true).share_mode(1).open(src.join("a.txt")).unwrap();
+    let log = tmp.path().join("job.log");
+    let mode = CopyMode { move_files: true, ..Default::default() };
+
+    engine(with_log(job(&[&src], &dst, mode), &log, ERROR_LOG())).run().unwrap();
+
+    let failed = failed(&records(&log));
+    assert!(failed.len() == 1 && failed[0].ends_with("a.txt"), "{failed:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_moved_source_that_cannot_be_deleted_is_in_the_error_log() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, dst) = (tmp.path().join("src"), tmp.path().join("dst"));
+    write(src.join("a.txt"), "a");
+    let mode_of = |mode| fs::set_permissions(&src, fs::Permissions::from_mode(mode)).unwrap();
+    mode_of(0o555);
+    // Root deletes anyway.
+    if fs::File::create(src.join("probe")).is_ok() {
+        return;
+    }
+    let log = tmp.path().join("job.log");
+    let mode = CopyMode { move_files: true, ..Default::default() };
+
+    engine(with_log(job(&[&src], &dst, mode), &log, ERROR_LOG())).run().unwrap();
+    mode_of(0o755);
+
+    let failed = failed(&records(&log));
+    assert!(failed.len() == 1 && failed[0].ends_with("a.txt"), "{failed:?}");
+}
+
+#[test]
+fn a_failed_purge_is_in_the_error_log() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, dst) = (tmp.path().join("src"), tmp.path().join("dst"));
+    write(src.join("a.txt"), "a");
+    write(dst.join("orphan.txt"), "o");
+    // A file where the quarantine folder belongs, so nothing can be moved there.
+    write(dst.join(".videscopy-trash"), "");
+    let log = tmp.path().join("job.log");
+
+    let result = engine(with_log(job(&[&src], &dst, purge()), &log, ERROR_LOG())).run().unwrap();
+
+    assert_eq!(result.files_failed, 1);
+    let failed = failed(&records(&log));
+    assert!(failed.len() == 1 && failed[0].ends_with("orphan.txt"), "{failed:?}");
+}
+
+#[test]
+fn selecting_only_paths_keeps_every_record() {
+    for (source_path, dest_path) in [(true, false), (false, true)] {
+        let records = logged(LogFields { source_path, dest_path, ..Default::default() });
+        assert_eq!(events(&records), ["copied", "purged", "skipped", "summary"]);
+        let copied = records.iter().find(|r| r["event"] == "copied").unwrap();
+        assert_eq!(copied.get("source").is_some(), source_path, "{copied}");
+        assert_eq!(copied.get("destination").is_some(), dest_path, "{copied}");
+        let purged = records.iter().find(|r| r["event"] == "purged").unwrap();
+        assert!(purged["source"].as_str().unwrap().ends_with("orphan.txt"));
+    }
+}
+
+#[test]
+fn a_folder_behind_a_link_is_counted_like_its_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, dst) = (tmp.path().join("src"), tmp.path().join("dst"));
+    let outside = tmp.path().join("outside");
+    write(src.join("sub/inner/a.txt"), "a");
+    fs::create_dir_all(&dst).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    link_dir(&dst.join("sub"), &outside);
+    let log = tmp.path().join("job.log");
+    let fields =
+        LogFields { source_dir_count: true, source_file_count: true, ..Default::default() };
+
+    engine(with_log(job(&[&src], &dst, CopyMode::default()), &log, fields)).run().unwrap();
+
+    assert_eq!(records(&log)[0]["detail"], "source_files=1 source_dirs=2");
+}
+
+#[cfg(unix)]
+fn link_dir(link: &std::path::Path, target: &std::path::Path) {
+    std::os::unix::fs::symlink(target, link).unwrap();
+}
+
+#[cfg(windows)]
+fn link_dir(link: &std::path::Path, target: &std::path::Path) {
+    let status = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .output()
+        .unwrap()
+        .status;
+    assert!(status.success(), "mklink /J failed");
 }

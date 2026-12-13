@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use crossbeam_channel::Sender;
 use videscopy_domain::JobControl;
@@ -76,6 +76,8 @@ pub enum Fault {
     Corrupt(&'static str),
     /// Copy this file, then cancel the job.
     CancelAfter(&'static str, Arc<OnceLock<Arc<JobControl>>>),
+    /// While copying a file, change the time of the source copied before it.
+    TouchPrevious(Mutex<Option<PathBuf>>),
 }
 
 pub struct FaultAdapter {
@@ -105,6 +107,13 @@ impl FilesystemAdapter for FaultAdapter {
                 let copied = self.inner.copy_file(src, dst, options);
                 control.get().expect("control is set before run").cancel();
                 copied
+            }
+            Fault::TouchPrevious(previous) => {
+                if let Some(previous) = previous.lock().unwrap().replace(src.to_path_buf()) {
+                    let file = fs::File::options().write(true).open(previous).unwrap();
+                    file.set_modified(std::time::SystemTime::UNIX_EPOCH).unwrap();
+                }
+                self.inner.copy_file(src, dst, options)
             }
             _ => self.inner.copy_file(src, dst, options),
         }

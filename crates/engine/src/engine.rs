@@ -270,6 +270,7 @@ impl CopyEngine {
         let progress_for_walk = Arc::clone(&progress);
         let config_for_walk = Arc::clone(&config);
         let adapter_for_walk = Arc::clone(&adapter);
+        let log_for_walk = log.clone();
 
         let walk_handle = thread::spawn({
             let walk_tx = walk_tx.clone();
@@ -290,6 +291,9 @@ impl CopyEngine {
                         progress_for_walk.files_failed.fetch_add(1, Ordering::Relaxed);
                         progress_for_walk.push_completed(
                             path.display().to_string(), 0, CopyOutcome::Failed, None, None);
+                        if let Some(log) = &log_for_walk {
+                            log.other_failure(&path, None);
+                        }
                         complete = false;
                     }
                 }
@@ -348,6 +352,7 @@ impl CopyEngine {
                         protected.insert(path_key(&dst));
                         continue;
                     }
+                    seen.source_dirs += 1;
                     if links.behind(&dst) {
                         behind_links += 1;
                         progress_for_router.files_failed.fetch_add(1, Ordering::Relaxed);
@@ -357,7 +362,6 @@ impl CopyEngine {
                         }
                         continue;
                     }
-                    seen.source_dirs += 1;
                     if !config_for_router.dry_run
                         && let Err(e) = std::fs::create_dir_all(&dst)
                     {
@@ -445,6 +449,9 @@ impl CopyEngine {
                                        "collision: aborting job");
                                 progress_for_router.files_failed.fetch_add(1, Ordering::Relaxed);
                                 record(&progress_for_router, &entry.path, entry.size, CopyOutcome::Failed);
+                                if let Some(log) = &log_for_router {
+                                    log.other_failure(&entry.path, Some(&dst));
+                                }
                                 control_for_router.cancel();
                                 break;
                             }
@@ -684,7 +691,12 @@ impl CopyEngine {
                             log.file("purged", path, None, 0);
                         }
                     }
-                    progress.files_failed.fetch_add(purged.failed, Ordering::Relaxed);
+                    if let Some(log) = &log {
+                        for path in &purged.failed {
+                            log.other_failure(path, None);
+                        }
+                    }
+                    progress.files_failed.fetch_add(purged.failed.len() as u64, Ordering::Relaxed);
                 }
                 _ => warn!("purge skipped: the job did not finish cleanly"),
             }
@@ -721,11 +733,19 @@ impl CopyEngine {
                             detail = %m.detail,
                             "verify mismatch"
                         );
+                        if let Some(log) = &log {
+                            log.other_failure(&m.source, Some(&m.destination));
+                        }
                     }
                     Some(r)
                 }
                 Err(e) => {
                     error!(error = %e, "verify pass failed");
+                    if let Some(log) = &log {
+                        for item in &items {
+                            log.other_failure(&item.source, Some(&item.destination));
+                        }
+                    }
                     progress.files_failed.fetch_add(items.len() as u64, Ordering::Relaxed);
                     None
                 }
@@ -741,11 +761,17 @@ impl CopyEngine {
                 for (src, copied) in moved_candidates.iter().filter(|(src, _)| !bad.contains(src)) {
                     if stamp(src) != *copied {
                         warn!(path = %src.display(), "move: source changed after copy; keeping it");
+                        if let Some(log) = &log {
+                            log.other_failure(src, None);
+                        }
                         progress.files_failed.fetch_add(1, Ordering::Relaxed);
                         continue;
                     }
                     if let Err(e) = std::fs::remove_file(src) {
                         warn!(path = %src.display(), error = %e, "move: failed to delete source file");
+                        if let Some(log) = &log {
+                            log.other_failure(src, None);
+                        }
                         // The move is incomplete, so the job did not succeed.
                         progress.files_failed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     }
