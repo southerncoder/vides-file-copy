@@ -3,8 +3,11 @@ FROM rust:1.98.1-bookworm
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+      webkit2gtk-driver xvfb xauth python3-selenium \
  && rm -rf /var/lib/apt/lists/* \
  && rustup component add clippy \
+ && CARGO_HOME=/tmp/cargo cargo install tauri-driver --version 2.2.0 --locked --root /usr/local \
+ && rm -rf /tmp/cargo \
  && useradd --create-home --uid 1000 tester \
  && mkdir -p /app /target \
  && chown tester:tester /app /target
