@@ -3,9 +3,9 @@
 use anyhow::Result;
 use clap::Parser;
 
-use videcopy_domain::PurgePolicy;
-use videcopy_domain::config::{JobConfig, JobConfigBuilder};
-use videcopy_domain::policy::{
+use videscopy_domain::PurgePolicy;
+use videscopy_domain::config::{JobConfig, JobConfigBuilder};
+use videscopy_domain::policy::{
     AttributeFilter, AttributeMutation, CancelCleanup, CancellationPolicy, CollisionPolicy,
     ComparePolicy, ConcurrencyPolicy, CopyMode, ErrorPolicy, FilterPolicy, HookCommand, LogFields,
     LogMode, LoggingPolicy, MetadataPolicy, ProcessPriority, SchedulingPolicy, SecurityCopyFields,
@@ -37,7 +37,7 @@ pub struct Cli {
     #[arg(long = "consolidate", short = 'C')]
     pub consolidate: bool,
 
-    /// Delete purged files outright instead of keeping them in .videcopy-trash.
+    /// Delete purged files outright instead of keeping them in .videscopy-trash.
     #[arg(long = "purge-permanently")]
     pub purge_permanently: bool,
 
@@ -683,7 +683,7 @@ impl Cli {
             .map_err(|e| anyhow::anyhow!(e))
             .and_then(|config| {
                 // #6.63 — timestamp field validation: /TS* without /CCD|/CLA|/CLW is an error.
-                use videcopy_domain::validate_compare_policy;
+                use videscopy_domain::validate_compare_policy;
                 let errs = validate_compare_policy(&config.compare);
                 if errs.is_empty() {
                     Ok(config)

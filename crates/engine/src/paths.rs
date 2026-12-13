@@ -6,7 +6,7 @@ use std::io::{self, BufReader, Read};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
-use videcopy_domain::config::JobConfig;
+use videscopy_domain::config::JobConfig;
 
 /// Comparison key for a path: case-folded where the default filesystem ignores
 /// case (Windows, macOS). On a case-sensitive Mac volume this only makes purge

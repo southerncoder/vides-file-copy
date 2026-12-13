@@ -1,7 +1,7 @@
 # Docker testing design
 
 ## Intent
-Show that videcopy works, above all that it never loses data, without any test
+Show that videscopy works, above all that it never loses data, without any test
 being able to reach real files on the development machine. "Works" means no data
 loss first, RichCopy parity second (assumption, to be corrected if wrong).
 

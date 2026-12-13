@@ -1,4 +1,4 @@
-﻿//! videcopy-fs-adapter: platform-specific filesystem operations.
+﻿//! videscopy-fs-adapter: platform-specific filesystem operations.
 //!
 //! The `FilesystemAdapter` trait is the single abstraction boundary between
 //! the execution engine and the OS. Platform implementations live in

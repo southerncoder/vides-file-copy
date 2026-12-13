@@ -7,9 +7,9 @@ use std::sync::Arc;
 use crossbeam_channel::Sender;
 use tracing::warn;
 
-use videcopy_domain::JobControl;
-use videcopy_domain::config::JobConfig;
-use videcopy_domain::policy::{AttributeMutation, SecurityCopyFields};
+use videscopy_domain::JobControl;
+use videscopy_domain::config::JobConfig;
+use videscopy_domain::policy::{AttributeMutation, SecurityCopyFields};
 
 use crate::error::FsError;
 use crate::walk::WalkEntry;
@@ -221,7 +221,7 @@ fn walk_recursive(
 pub(crate) fn apply_attribute_mutation(dst: &Path, mutation: &AttributeMutation) -> io::Result<()> {
     #[cfg(windows)]
     {
-        use videcopy_domain::policy::AttributeFilter;
+        use videscopy_domain::policy::AttributeFilter;
 
         fn filter_to_mask(f: &AttributeFilter) -> u32 {
             let mut m = 0u32;

@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Build, test and drive videcopy inside a disposable Linux container, with tests that show it does not lose data.
+**Goal:** Build, test and drive videscopy inside a disposable Linux container, with tests that show it does not lose data.
 
 **Architecture:** An image holds the toolchain, a copy of the source and fetched crates. `docker/test.ps1` runs it offline and unprivileged. New tests live beside the existing ones; a Python WebDriver script drives the desktop app through `tauri-driver` under `xvfb`.
 
@@ -36,11 +36,11 @@
 - Modify: whatever fails to build, lint or pass on Linux (never compiled there before)
 
 **Interfaces:**
-- Produces: `powershell docker/test.ps1` builds image `videcopy-test` and runs `docker/run.sh`; exit code is the script's. `run.sh` is `set -eu` and later tasks append steps to it.
+- Produces: `powershell docker/test.ps1` builds image `videscopy-test` and runs `docker/run.sh`; exit code is the script's. `run.sh` is `set -eu` and later tasks append steps to it.
 
 - [ ] **Step 1:** Write `.dockerignore` excluding `target`, `.cargo`, `.git`, `.tokensave`, `.superpowers`, `analysis`, `*.exe`.
 - [ ] **Step 2:** Write the Dockerfile: base `rust:1.98.1-bookworm`; apt `libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev`; `rustup component add clippy`; non-root user uid 1000; `ENV CARGO_TARGET_DIR=/target CARGO_NET_OFFLINE=true` (set offline only after `cargo fetch --locked`); `/target` and the source owned by the user.
-- [ ] **Step 3:** Write `run.sh` (`cargo clippy --workspace --all-targets --locked -- -D warnings`, then `cargo test --workspace --no-fail-fast --locked`) and `test.ps1` (`docker build`, then `docker run --rm` with the Global Constraints flags and the named volume `videcopy-target:/target`; `exit $LASTEXITCODE`).
+- [ ] **Step 3:** Write `run.sh` (`cargo clippy --workspace --all-targets --locked -- -D warnings`, then `cargo test --workspace --no-fail-fast --locked`) and `test.ps1` (`docker build`, then `docker run --rm` with the Global Constraints flags and the named volume `videscopy-target:/target`; `exit $LASTEXITCODE`).
 - [ ] **Step 4:** Run `powershell -File docker/test.ps1`. Expected: image builds; clippy or tests may fail, since this is the first Linux compile. List every failure.
 - [ ] **Step 5:** Fix each failure. A real bug gets a failing test first; a Windows-only assumption in a test gets `#[cfg(windows)]` with a Linux counterpart where the behaviour exists.
 - [ ] **Step 6:** Run `docker/test.ps1`. Expected: exit 0. Run `cargo test --workspace --no-fail-fast` on the host. Expected: 0 failed.
@@ -98,11 +98,11 @@ The destination root itself may still be a link; only links below it are refused
 
 **Interfaces:**
 - Consumes: `docker/run.sh`.
-- Produces: `VIDECOPY_SMALL_FS=/small`, a tmpfs from `--tmpfs /small:size=8m,uid=1000`.
+- Produces: `VIDESCOPY_SMALL_FS=/small`, a tmpfs from `--tmpfs /small:size=8m,uid=1000`.
 
-- [ ] **Step 1:** Write `a_full_disk_keeps_the_old_file`, `#[ignore = "needs VIDECOPY_SMALL_FS"]`: old 1 MiB `dst/big` on the small filesystem, 16 MiB source. Assert `files_failed == 1`, old bytes intact, no other file in `dst`. Run it again with move: source still present.
-- [ ] **Step 2:** Add to `run.sh`: `cargo test -p videcopy-engine --test disk_full_test --locked -- --ignored`, and the tmpfs and variable to `test.ps1`.
-- [ ] **Step 3:** Write `a_killed_copy_leaves_no_partial_file` (`cfg(unix)`): run `CARGO_BIN_EXE_videcopy` with `--move` on a 512 MiB non-zero source over an old destination file; kill when a second file appears in `dst`. Assert the destination name holds exactly the old bytes and the source is intact. Retry up to 5 times if the copy finished first; fail if no attempt was killed mid-copy. Then rerun and assert it completes.
+- [ ] **Step 1:** Write `a_full_disk_keeps_the_old_file`, `#[ignore = "needs VIDESCOPY_SMALL_FS"]`: old 1 MiB `dst/big` on the small filesystem, 16 MiB source. Assert `files_failed == 1`, old bytes intact, no other file in `dst`. Run it again with move: source still present.
+- [ ] **Step 2:** Add to `run.sh`: `cargo test -p videscopy-engine --test disk_full_test --locked -- --ignored`, and the tmpfs and variable to `test.ps1`.
+- [ ] **Step 3:** Write `a_killed_copy_leaves_no_partial_file` (`cfg(unix)`): run `CARGO_BIN_EXE_videscopy` with `--move` on a 512 MiB non-zero source over an old destination file; kill when a second file appears in `dst`. Assert the destination name holds exactly the old bytes and the source is intact. Retry up to 5 times if the copy finished first; fail if no attempt was killed mid-copy. Then rerun and assert it completes.
 - [ ] **Step 4:** Run `docker/test.ps1`. Expected: PASS. Prove each test can fail by temporarily copying straight to the final name in `copy_atomic`; both fail; restore.
 - [ ] **Step 5:** Commit: `test: full disk and killed copy keep old files intact`.
 
@@ -119,9 +119,9 @@ Generate trees of up to 20 files, depth 3, names from a small fixed pool so sour
 
 - [ ] **Step 1:** Write the properties:
   - `move_never_loses_the_only_copy`: every original source content is afterwards at its source path or its destination path.
-  - `purge_keeps_everything_recoverable`: every original destination file not overwritten by a source file is at its path or under `.videcopy-trash`.
+  - `purge_keeps_everything_recoverable`: every original destination file not overwritten by a source file is at its path or under `.videscopy-trash`.
   - `copy_twice_is_stable`: after a successful copy the destination holds every source file's bytes, and a second run leaves `snapshot(dst)` equal.
-- [ ] **Step 2:** Run `cargo test -p videcopy-engine --test random_tree_test` on the host. Expected: compile failure until proptest is added, then PASS or a minimal failing tree. Fix any failure in the engine.
+- [ ] **Step 2:** Run `cargo test -p videscopy-engine --test random_tree_test` on the host. Expected: compile failure until proptest is added, then PASS or a minimal failing tree. Fix any failure in the engine.
 - [ ] **Step 3:** Break the move's "delete only after a good copy" rule temporarily; expected: property 1 fails. Restore.
 - [ ] **Step 4:** Run `docker/test.ps1` (rebuilds the image with the new crates) and the host suite. Expected: 0 failed.
 - [ ] **Step 5:** Commit: `test: random trees keep data under move, purge and repeat copies`.
@@ -133,13 +133,13 @@ Generate trees of up to 20 files, depth 3, names from a small fixed pool so sour
 - Modify: `docker/Dockerfile`, `docker/run.sh`; `crates/gui/**` only to fix what this finds
 
 **Interfaces:**
-- Consumes: binary `$CARGO_TARGET_DIR/debug/videcopy-gui`.
-- Produces: `run.sh` ends with `cargo build -p videcopy-gui --features tauri/custom-protocol --locked` and `xvfb-run -a python3 docker/e2e.py`.
+- Consumes: binary `$CARGO_TARGET_DIR/debug/videscopy-gui`.
+- Produces: `run.sh` ends with `cargo build -p videscopy-gui --features tauri/custom-protocol --locked` and `xvfb-run -a python3 docker/e2e.py`.
 
 - [ ] **Step 1:** Add apt `webkit2gtk-driver xvfb xauth python3-selenium` (if the package is missing, a venv with pinned `selenium`) and `cargo install tauri-driver --locked` pinned with `--version` to the version first installed.
-- [ ] **Step 2:** Write `e2e.py` (stdlib `unittest` + selenium): start `tauri-driver` on 127.0.0.1:4444, capability `tauri:options.application`, each test in its own temp dir with `VIDECOPY_PROFILE_DIR` inside it. Tests:
+- [ ] **Step 2:** Write `e2e.py` (stdlib `unittest` + selenium): start `tauri-driver` on 127.0.0.1:4444, capability `tauri:options.application`, each test in its own temp dir with `VIDESCOPY_PROFILE_DIR` inside it. Tests:
   - `test_copy_from_the_toolbar`: fill `#src-input`, `#dst-input` (fire `input`), click `#btn-start`, wait for `#sum-copied` = `2 copied`; files match on disk.
-  - `test_saved_purge_profile_quarantines`: New, name, paths, tick `#pm-purge`, Save; profile file exists; Start; orphan is under `.videcopy-trash`.
+  - `test_saved_purge_profile_quarantines`: New, name, paths, tick `#pm-purge`, Save; profile file exists; Start; orphan is under `.videscopy-trash`.
   - `test_refusing_hook_consent_runs_nothing`: a profile with a pre-copy `touch` command; replace `window.confirm` with one returning `false`; Start; marker file absent, nothing copied.
 - [ ] **Step 3:** Run `docker/test.ps1`. Expected: three tests PASS. Failures in the app (CSP included) are fixed test first.
 - [ ] **Step 4:** If `tauri-driver` cannot start a session under these container limits, stop and report; do not loosen the Global Constraints.

@@ -5,9 +5,9 @@ use std::sync::Mutex;
 
 use anyhow::{Context, Result};
 use tracing::warn;
-use videcopy_domain::config::JobConfig;
-use videcopy_domain::policy::LogMode;
-use videcopy_verify_log::log::{FileLogSink, LogRecord, LogSink};
+use videscopy_domain::config::JobConfig;
+use videscopy_domain::policy::LogMode;
+use videscopy_verify_log::log::{FileLogSink, LogRecord, LogSink};
 
 pub(crate) struct JobLog {
     pub path: PathBuf,

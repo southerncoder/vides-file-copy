@@ -1,14 +1,14 @@
 ﻿[package]
-name = "videcopy"
+name = "videscopy"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
 
 [dependencies]
-videcopy-domain = { path = "../domain" }
-videcopy-engine = { path = "../engine" }
-videcopy-verify-log = { path = "../verify-log" }
+videscopy-domain = { path = "../domain" }
+videscopy-engine = { path = "../engine" }
+videscopy-verify-log = { path = "../verify-log" }
 clap = { workspace = true }
 anyhow = { workspace = true }
 serde_json = { workspace = true }

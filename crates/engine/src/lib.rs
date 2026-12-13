@@ -1,4 +1,4 @@
-﻿//! videcopy-engine: three-stage copy pipeline.
+﻿//! videscopy-engine: three-stage copy pipeline.
 //!
 //! Stage 1 (Search): walks source trees and emits WorkItems to a bounded channel.
 //! Stage 2 (Copy):   worker pool drains the channel and copies each file.

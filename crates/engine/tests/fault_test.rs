@@ -3,7 +3,7 @@
 mod common;
 
 use common::*;
-use videcopy_domain::policy::CopyMode;
+use videscopy_domain::policy::CopyMode;
 
 fn moving() -> CopyMode {
     CopyMode { move_files: true, ..Default::default() }

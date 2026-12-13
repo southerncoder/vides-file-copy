@@ -656,7 +656,7 @@
 
     window.generateCli = function () {
       var cfg = modalToConfig();
-      var parts = ['videcopy copy'];
+      var parts = ['videscopy copy'];
       // Double quotes; a trailing backslash must be doubled or it escapes the quote.
       function quote(v) {
         return '"' + String(v).replace(/"/g, '\\"').replace(/\\+$/, function (m) { return m + m; }) + '"';

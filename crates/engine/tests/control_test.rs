@@ -5,9 +5,9 @@ mod common;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use common::*;
-use videcopy_domain::policy::{CopyMode, ErrorPolicy, SchedulingPolicy};
+use videscopy_domain::policy::{CopyMode, ErrorPolicy, SchedulingPolicy};
 
-fn cancel_soon(engine: &videcopy_engine::CopyEngine) {
+fn cancel_soon(engine: &videscopy_engine::CopyEngine) {
     let control = engine.control();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(300));

@@ -4,8 +4,8 @@
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 
-use videcopy_domain::config::JobConfigBuilder;
-use videcopy_fs_adapter::{CopyOptions, FilesystemAdapter, LocalAdapter};
+use videscopy_domain::config::JobConfigBuilder;
+use videscopy_fs_adapter::{CopyOptions, FilesystemAdapter, LocalAdapter};
 
 fn copy(src: &std::path::Path, dst: &std::path::Path) {
     let cfg = JobConfigBuilder::new().source("a").destination("b").build().unwrap();

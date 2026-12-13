@@ -6,15 +6,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use common::*;
-use videcopy_domain::policy::CopyMode;
+use videscopy_domain::policy::CopyMode;
 
-fn run(src: &Path, dst: &Path) -> videcopy_engine::EngineResult {
+fn run(src: &Path, dst: &Path) -> videscopy_engine::EngineResult {
     engine(job(&[src], dst, purge()).build().unwrap()).run().unwrap()
 }
 
 /// The single run folder under the quarantine.
 fn quarantine(dst: &Path) -> PathBuf {
-    fs::read_dir(dst.join(".videcopy-trash")).unwrap().next().unwrap().unwrap().path()
+    fs::read_dir(dst.join(".videscopy-trash")).unwrap().next().unwrap().unwrap().path()
 }
 
 #[test]
@@ -85,12 +85,12 @@ fn source_reserved_names_are_not_copied() {
     let tmp = tempfile::tempdir().unwrap();
     let (src, dst) = (tmp.path().join("src"), tmp.path().join("dst"));
     write(src.join("a.txt"), "a");
-    write(src.join(".videcopy-trash/y.txt"), "y");
+    write(src.join(".videscopy-trash/y.txt"), "y");
 
     engine(job(&[&src], &dst, CopyMode::default()).build().unwrap()).run().unwrap();
 
     assert!(dst.join("a.txt").exists());
-    assert!(!dst.join(".videcopy-trash").exists());
+    assert!(!dst.join(".videscopy-trash").exists());
 }
 
 #[test]
@@ -100,7 +100,7 @@ fn an_empty_source_is_refused_even_with_no_percentage_limit() {
     fs::create_dir_all(&src).unwrap();
     write(dst.join("keep.txt"), "k");
     let cfg = job(&[&src], &dst, purge())
-        .purge(videcopy_domain::policy::PurgePolicy { permanent: true, max_percent: 100 })
+        .purge(videscopy_domain::policy::PurgePolicy { permanent: true, max_percent: 100 })
         .build()
         .unwrap();
 

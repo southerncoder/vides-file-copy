@@ -9,9 +9,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use common::*;
-use videcopy_domain::config::JobConfig;
-use videcopy_domain::policy::{CopyMode, PurgePolicy};
-use videcopy_engine::EngineResult;
+use videscopy_domain::config::JobConfig;
+use videscopy_domain::policy::{CopyMode, PurgePolicy};
+use videscopy_engine::EngineResult;
 
 struct Layout {
     _tmp: tempfile::TempDir,
@@ -109,7 +109,7 @@ fn a_destination_that_is_itself_a_link_still_works() {
 fn purge_does_not_quarantine_through_a_linked_trash_folder() {
     let l = layout();
     write(l.dst.join("orphan.txt"), "orphan");
-    symlink(&l.decoy, l.dst.join(".videcopy-trash")).unwrap();
+    symlink(&l.decoy, l.dst.join(".videscopy-trash")).unwrap();
     let before = snapshot(&l.decoy);
 
     let result = run(plain(&l, purge()));
@@ -153,7 +153,7 @@ fn a_named_pipe_is_reported_not_read() {
 #[test]
 fn the_lock_file_is_not_created_through_a_link() {
     let l = layout();
-    let lock = l.dst.join(videcopy_fs_adapter::walk::LOCK_FILE);
+    let lock = l.dst.join(videscopy_fs_adapter::walk::LOCK_FILE);
     symlink(l.decoy.join("made"), &lock).unwrap();
     let before = snapshot(&l.decoy);
 

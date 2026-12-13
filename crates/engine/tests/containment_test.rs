@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use common::*;
-use videcopy_domain::CancelCleanup;
-use videcopy_domain::policy::{CancellationPolicy, CopyMode, PurgePolicy};
+use videscopy_domain::CancelCleanup;
+use videscopy_domain::policy::{CancellationPolicy, CopyMode, PurgePolicy};
 
 struct Layout {
     _tmp: tempfile::TempDir,

@@ -1,5 +1,5 @@
 ﻿[package]
-name = "videcopy-domain"
+name = "videscopy-domain"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true

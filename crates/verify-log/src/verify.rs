@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use sha2::{Digest, Sha256};
-use videcopy_domain::policy::VerifyPolicy;
+use videscopy_domain::policy::VerifyPolicy;
 
 const BLOCK_SIZE: usize = 256 * 1024;
 

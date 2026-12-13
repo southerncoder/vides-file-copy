@@ -1,7 +1,7 @@
 //! A job only succeeded if every file copied and every verify passed.
 
-use videcopy_engine::EngineResult;
-use videcopy_verify_log::verify::VerifyResult;
+use videscopy_engine::EngineResult;
+use videscopy_verify_log::verify::VerifyResult;
 
 fn result(files_failed: u64, verify_failed: Option<u64>) -> EngineResult {
     EngineResult {

@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 const CHUNK: usize = 1024 * 1024;
 const CHUNKS: usize = 512;
 
-fn videcopy(src: &Path, dst: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_videcopy"));
+fn videscopy(src: &Path, dst: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_videscopy"));
     command.arg("copy").arg(src).arg("--destination").arg(dst).args(["--move", "--quiet"]);
     command
 }
@@ -42,7 +42,7 @@ fn a_killed_copy_leaves_no_partial_file() {
         drop(file);
         fs::write(dst.join("big"), "old").unwrap();
 
-        let mut child = videcopy(&src, &dst).spawn().unwrap();
+        let mut child = videscopy(&src, &dst).spawn().unwrap();
         let started = Instant::now();
         while !partial_exists(&dst) {
             if child.try_wait().unwrap().is_some() {
@@ -61,7 +61,7 @@ fn a_killed_copy_leaves_no_partial_file() {
         assert_eq!(fs::read_to_string(dst.join("big")).unwrap(), "old");
         assert!(is_the_new_file(&src.join("big")), "the source changed");
 
-        assert!(videcopy(&src, &dst).status().unwrap().success());
+        assert!(videscopy(&src, &dst).status().unwrap().success());
         assert!(is_the_new_file(&dst.join("big")));
         assert!(!src.join("big").exists());
         return;

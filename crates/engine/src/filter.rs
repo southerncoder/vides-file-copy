@@ -7,8 +7,8 @@
 //!  - Attribute exclude (`/EF*`) uses OR semantics: matching any excluded attribute bars the file.
 //!  - Directory exclusion (`exclude_dirs`) is glob-matched against the directory *name only*.
 
-use videcopy_domain::policy::{AttributeFilter, FilterPolicy};
-use videcopy_fs_adapter::walk::WalkEntry;
+use videscopy_domain::policy::{AttributeFilter, FilterPolicy};
+use videscopy_fs_adapter::walk::WalkEntry;
 
 // ── Windows file attribute constants ─────────────────────────────────────────
 const ATTR_READONLY: u32 = 0x0001;
@@ -281,8 +281,8 @@ mod tests {
     // ── Directory attribute filter tests ──────────────────────────────────────
 
     use super::{should_include_dir};
-    use videcopy_domain::policy::{FilterPolicy};
-    use videcopy_fs_adapter::walk::WalkEntry;
+    use videscopy_domain::policy::{FilterPolicy};
+    use videscopy_fs_adapter::walk::WalkEntry;
     use std::path::PathBuf;
 
     fn dir_entry(attrs: u32) -> WalkEntry {

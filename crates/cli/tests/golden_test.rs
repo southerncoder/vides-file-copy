@@ -16,9 +16,9 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 
-use videcopy_domain::config::JobConfigBuilder;
-use videcopy_domain::policy::{ComparePolicy, CopyMode, FilterPolicy, SizePredicate};
-use videcopy_engine::engine::CopyEngine;
+use videscopy_domain::config::JobConfigBuilder;
+use videscopy_domain::policy::{ComparePolicy, CopyMode, FilterPolicy, SizePredicate};
+use videscopy_engine::engine::CopyEngine;
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 

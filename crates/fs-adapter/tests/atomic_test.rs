@@ -5,8 +5,8 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
-use videcopy_domain::config::JobConfigBuilder;
-use videcopy_fs_adapter::{CopyOptions, FilesystemAdapter, LocalAdapter};
+use videscopy_domain::config::JobConfigBuilder;
+use videscopy_fs_adapter::{CopyOptions, FilesystemAdapter, LocalAdapter};
 
 fn adapter() -> LocalAdapter {
     let cfg = JobConfigBuilder::new().source("a").destination("b").build().unwrap();
@@ -119,7 +119,7 @@ fn append_mid_copy(path: &Path) -> (CopyOptions, Arc<std::sync::Mutex<Option<boo
     use std::io::Write;
     let allowed = Arc::new(std::sync::Mutex::new(None));
     let (seen, path) = (Arc::clone(&allowed), path.to_path_buf());
-    let hook = videcopy_fs_adapter::BlockHook::new(move || {
+    let hook = videscopy_fs_adapter::BlockHook::new(move || {
         seen.lock().unwrap().get_or_insert_with(|| {
             fs::OpenOptions::new()
                 .append(true)
@@ -145,7 +145,7 @@ fn a_source_cannot_change_unnoticed_during_a_copy() {
         assert_eq!(*allowed.lock().unwrap(), Some(false));
         assert_eq!(fs::read_to_string(&dst).unwrap(), "abc");
     } else {
-        assert!(matches!(result, Err(videcopy_fs_adapter::FsError::SourceChanged { .. })));
+        assert!(matches!(result, Err(videscopy_fs_adapter::FsError::SourceChanged { .. })));
         assert!(!dst.exists());
     }
 }
@@ -168,16 +168,16 @@ fn cancel_interrupts_a_large_file() {
     let (src, dst) = (tmp.path().join("src.bin"), tmp.path().join("dst.bin"));
     fs::write(&src, vec![7u8; 4 << 20]).unwrap();
 
-    let control = Arc::new(videcopy_domain::JobControl::default());
+    let control = Arc::new(videscopy_domain::JobControl::default());
     let canceller = Arc::clone(&control);
     let options = CopyOptions {
-        on_block: Some(videcopy_fs_adapter::BlockHook::new(move || canceller.cancel())),
+        on_block: Some(videscopy_fs_adapter::BlockHook::new(move || canceller.cancel())),
         control: Some(control),
         ..chunked()
     };
     let result = adapter().copy_file(&src, &dst, &options);
 
-    assert!(matches!(result, Err(videcopy_fs_adapter::FsError::Cancelled)), "{result:?}");
+    assert!(matches!(result, Err(videscopy_fs_adapter::FsError::Cancelled)), "{result:?}");
     assert!(!dst.exists());
 }
 

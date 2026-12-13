@@ -10,15 +10,15 @@ use anyhow::{Context, Result};
 use crossbeam_channel::{bounded, Receiver};
 use tracing::{error, info, warn};
 
-use videcopy_domain::JobControl;
-use videcopy_domain::config::JobConfig;
-use videcopy_domain::validate::validate;
-use videcopy_domain::policy::{CollisionPolicy, VerifyPolicy};
-use videcopy_fs_adapter::adapter::{CopyOptions, FilesystemAdapter, LocalAdapter};
-use videcopy_fs_adapter::FsError;
-use videcopy_fs_adapter::copy::stamp;
-use videcopy_fs_adapter::walk::WalkEntry;
-use videcopy_verify_log::verify::{verify_files, VerifyItem, VerifyResult};
+use videscopy_domain::JobControl;
+use videscopy_domain::config::JobConfig;
+use videscopy_domain::validate::validate;
+use videscopy_domain::policy::{CollisionPolicy, VerifyPolicy};
+use videscopy_fs_adapter::adapter::{CopyOptions, FilesystemAdapter, LocalAdapter};
+use videscopy_fs_adapter::FsError;
+use videscopy_fs_adapter::copy::stamp;
+use videscopy_fs_adapter::walk::WalkEntry;
+use videscopy_verify_log::verify::{verify_files, VerifyItem, VerifyResult};
 
 use crate::compare::should_copy;
 use crate::filter::{should_include_dir, should_include_file};
@@ -461,7 +461,7 @@ impl CopyEngine {
         let compare_policy = config.compare.clone();
         let move_files = config.copy_mode.move_files;
         let delete_on_cancel = !config.dry_run
-            && matches!(config.cancellation.cleanup, videcopy_domain::CancelCleanup::Delete);
+            && matches!(config.cancellation.cleanup, videscopy_domain::CancelCleanup::Delete);
 
         let mut worker_handles = Vec::with_capacity(copy_threads);
         for worker_id in 0..copy_threads {
@@ -485,7 +485,7 @@ impl CopyEngine {
                     }
 
                     // ComparePolicy: check whether this file should actually be copied.
-                    let src_entry = videcopy_fs_adapter::walk::WalkEntry {
+                    let src_entry = videscopy_fs_adapter::walk::WalkEntry {
                         path: item.src.clone(),
                         is_dir: false,
                         is_symlink: false,

@@ -4812,7 +4812,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
-name = "videcopy"
+name = "videscopy"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -4825,13 +4825,13 @@ dependencies = [
  "tempfile",
  "tracing",
  "tracing-subscriber",
- "videcopy-domain",
- "videcopy-engine",
- "videcopy-verify-log",
+ "videscopy-domain",
+ "videscopy-engine",
+ "videscopy-verify-log",
 ]
 
 [[package]]
-name = "videcopy-domain"
+name = "videscopy-domain"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -4839,7 +4839,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "videcopy-engine"
+name = "videscopy-engine"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -4849,13 +4849,13 @@ dependencies = [
  "tempfile",
  "tracing",
  "unicode-normalization",
- "videcopy-domain",
- "videcopy-fs-adapter",
- "videcopy-verify-log",
+ "videscopy-domain",
+ "videscopy-fs-adapter",
+ "videscopy-verify-log",
 ]
 
 [[package]]
-name = "videcopy-fs-adapter"
+name = "videscopy-fs-adapter"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -4866,13 +4866,13 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.18",
  "tracing",
- "videcopy-domain",
+ "videscopy-domain",
  "windows",
  "xattr",
 ]
 
 [[package]]
-name = "videcopy-gui"
+name = "videscopy-gui"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -4886,13 +4886,13 @@ dependencies = [
  "tempfile",
  "tracing",
  "tracing-subscriber",
- "videcopy-domain",
- "videcopy-engine",
- "videcopy-fs-adapter",
+ "videscopy-domain",
+ "videscopy-engine",
+ "videscopy-fs-adapter",
 ]
 
 [[package]]
-name = "videcopy-verify-log"
+name = "videscopy-verify-log"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -4903,7 +4903,7 @@ dependencies = [
  "sha2 0.11.3",
  "tempfile",
  "tracing",
- "videcopy-domain",
+ "videscopy-domain",
 ]
 
 [[package]]

@@ -1,12 +1,12 @@
 ﻿[package]
-name = "videcopy-fs-adapter"
+name = "videscopy-fs-adapter"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
 
 [dependencies]
-videcopy-domain = { path = "../domain" }
+videscopy-domain = { path = "../domain" }
 crossbeam-channel = { workspace = true }
 thiserror = { workspace = true }
 anyhow = { workspace = true }

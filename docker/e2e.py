@@ -13,7 +13,7 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.common.options import ArgOptions
 from selenium.webdriver.support.ui import WebDriverWait
 
-APP = str(Path(os.environ["CARGO_TARGET_DIR"]) / "debug" / "videcopy-gui")
+APP = str(Path(os.environ["CARGO_TARGET_DIR"]) / "debug" / "videscopy-gui")
 PORT = 4444
 WAIT = 30
 
@@ -41,7 +41,7 @@ class AppTest(unittest.TestCase):
         (self.src / "b.txt").write_text("b")
 
         # The app inherits this environment, so profiles stay in the temp dir.
-        env = dict(os.environ, VIDECOPY_PROFILE_DIR=str(self.profiles))
+        env = dict(os.environ, VIDESCOPY_PROFILE_DIR=str(self.profiles))
         server = subprocess.Popen(["tauri-driver", "--port", str(PORT)], env=env)
         self.addCleanup(server.wait)
         self.addCleanup(server.terminate)
@@ -108,7 +108,7 @@ class AppTest(unittest.TestCase):
         self.start_and_finish()
 
         self.assertFalse((self.dst / "orphan.txt").exists())
-        kept = list((self.dst / ".videcopy-trash").glob("*/orphan.txt"))
+        kept = list((self.dst / ".videscopy-trash").glob("*/orphan.txt"))
         self.assertEqual([k.read_text() for k in kept], ["orphan"])
 
     def test_refusing_hook_consent_runs_nothing(self):

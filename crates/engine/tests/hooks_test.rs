@@ -3,7 +3,7 @@
 mod common;
 
 use common::*;
-use videcopy_domain::policy::{CopyMode, HookCommand, SchedulingPolicy};
+use videscopy_domain::policy::{CopyMode, HookCommand, SchedulingPolicy};
 
 #[test]
 fn dry_run_runs_no_hooks() {

@@ -1,4 +1,4 @@
-﻿//! videcopy-domain: immutable value types for the RichCopy job model.
+﻿//! videscopy-domain: immutable value types for the RichCopy job model.
 //!
 //! All types derive Clone + Debug + serde::Serialize + serde::Deserialize.
 //! JobConfig is constructed via JobConfigBuilder and frozen at job start.

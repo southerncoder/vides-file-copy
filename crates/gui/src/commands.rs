@@ -9,11 +9,11 @@ use std::thread;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-use videcopy_domain::config::JobConfig;
-use videcopy_domain::JobControl;
-use videcopy_engine::copy_options;
-use videcopy_fs_adapter::{FilesystemAdapter, LocalAdapter};
-use videcopy_engine::{CopyEngine, CopyOutcome, JobProgress};
+use videscopy_domain::config::JobConfig;
+use videscopy_domain::JobControl;
+use videscopy_engine::copy_options;
+use videscopy_fs_adapter::{FilesystemAdapter, LocalAdapter};
+use videscopy_engine::{CopyEngine, CopyOutcome, JobProgress};
 
 // ── Shared state ──────────────────────────────────────────────────────────────
 
@@ -231,7 +231,7 @@ pub fn start_job(
 /// The settings this job asks for that will be ignored, for showing the user.
 pub(crate) fn job_warnings(config_json: &str) -> Result<Vec<String>, String> {
     let config: JobConfig = serde_json::from_str(config_json).map_err(|e| e.to_string())?;
-    videcopy_domain::validate::validate(&config)
+    videscopy_domain::validate::validate(&config)
 }
 
 /// Refuse a job that would run commands the user has not agreed to.
@@ -352,7 +352,7 @@ pub(crate) fn retry_item_inner(seq: u64, state: &JobState) -> Result<(), String>
     else {
         return Err("that row is not a failed file".into());
     };
-    if videcopy_engine::behind_link(&config.destination, dst.as_ref()) {
+    if videscopy_engine::behind_link(&config.destination, dst.as_ref()) {
         return Err("a destination folder is a link; not writing through it".into());
     }
     let adapter = LocalAdapter::new(Arc::clone(&config));
@@ -390,11 +390,11 @@ pub fn list_profiles() -> Result<Vec<String>, String> {
 
 fn profile_dir() -> Result<std::path::PathBuf, String> {
     // Allow tests and CI to redirect via env var.
-    if let Ok(override_dir) = std::env::var("VIDECOPY_PROFILE_DIR") {
+    if let Ok(override_dir) = std::env::var("VIDESCOPY_PROFILE_DIR") {
         return Ok(std::path::PathBuf::from(override_dir));
     }
     dirs::config_dir()
-        .map(|d| d.join("videcopy").join("profiles"))
+        .map(|d| d.join("videscopy").join("profiles"))
         .ok_or_else(|| "cannot determine config directory".into())
 }
 
@@ -472,9 +472,9 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // SAFETY: guarded by ENV_LOCK; no unsafe block needed in Rust 2021
-        unsafe { std::env::set_var("VIDECOPY_PROFILE_DIR", dir.path()); }
+        unsafe { std::env::set_var("VIDESCOPY_PROFILE_DIR", dir.path()); }
         f();
-        unsafe { std::env::remove_var("VIDECOPY_PROFILE_DIR"); }
+        unsafe { std::env::remove_var("VIDESCOPY_PROFILE_DIR"); }
     }
 
     const PAYLOAD: &str = r#"{"sources":["C:\\src"],"destination":"D:\\dst"}"#;
@@ -507,7 +507,7 @@ mod tests {
         let select = &html[start..start + html[start..].find("</select>").unwrap()];
         for option in select.split(r#"<option value=""#).skip(1) {
             let value = &option[..option.find('"').unwrap()];
-            let parsed: Result<videcopy_domain::policy::CollisionPolicy, _> =
+            let parsed: Result<videscopy_domain::policy::CollisionPolicy, _> =
                 serde_json::from_str(&format!("\"{value}\""));
             assert!(parsed.is_ok(), "unknown collision option {value}");
         }
@@ -540,7 +540,7 @@ mod tests {
     // The page never sent `cancellation`, and saved profiles lack it too.
     #[test]
     fn a_config_without_a_cancellation_policy_still_starts() {
-        let config = videcopy_domain::config::JobConfigBuilder::new()
+        let config = videscopy_domain::config::JobConfigBuilder::new()
             .source("no_such_source")
             .destination("no_such_destination")
             .dry_run(true)
@@ -559,7 +559,7 @@ mod tests {
         let marker = Arc::clone(&stopped);
         let state = JobState::default();
         *state.0.lock().unwrap() = Some(JobHandle {
-            progress: videcopy_engine::JobProgress::new(),
+            progress: videscopy_engine::JobProgress::new(),
             finished: Arc::default(),
             error: Arc::default(),
             control: Arc::default(),
@@ -567,14 +567,14 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(300));
                 marker.store(true, Ordering::SeqCst);
             })),
-            config: videcopy_domain::config::JobConfigBuilder::new()
+            config: videscopy_domain::config::JobConfigBuilder::new()
                 .source("a")
                 .destination("b")
                 .build()
                 .unwrap()
                 .into_arc(),
         });
-        let config = videcopy_domain::config::JobConfigBuilder::new()
+        let config = videscopy_domain::config::JobConfigBuilder::new()
             .source("no_such_source")
             .destination("no_such_destination")
             .dry_run(true)
@@ -591,11 +591,11 @@ mod tests {
 
     #[test]
     fn hooks_need_consent() {
-        let config = videcopy_domain::config::JobConfigBuilder::new()
+        let config = videscopy_domain::config::JobConfigBuilder::new()
             .source("a")
             .destination("b")
-            .scheduling(videcopy_domain::policy::SchedulingPolicy {
-                pre_copy_command: Some(videcopy_domain::policy::HookCommand {
+            .scheduling(videscopy_domain::policy::SchedulingPolicy {
+                pre_copy_command: Some(videscopy_domain::policy::HookCommand {
                     executable: "prep".into(),
                     args: vec!["--now".into()],
                 }),
@@ -628,16 +628,16 @@ mod tests {
         let state = JobState::default();
         assert!(retry_item_inner(1, &state).is_err());
 
-        let config = videcopy_domain::config::JobConfigBuilder::new()
+        let config = videscopy_domain::config::JobConfigBuilder::new()
             .source(tmp.path())
             .destination(tmp.path().join("out"))
             .build()
             .unwrap();
-        let progress = videcopy_engine::JobProgress::new();
+        let progress = videscopy_engine::JobProgress::new();
         progress.push_completed(
             "a.txt".into(),
             1,
-            videcopy_engine::CopyOutcome::Failed,
+            videscopy_engine::CopyOutcome::Failed,
             Some(src.to_string_lossy().into_owned()),
             Some(dst.to_string_lossy().into_owned()),
         );
@@ -665,16 +665,16 @@ mod tests {
         std::fs::create_dir_all(&decoy).unwrap();
         std::fs::create_dir_all(&out).unwrap();
         std::os::unix::fs::symlink(&decoy, out.join("sub")).unwrap();
-        let config = videcopy_domain::config::JobConfigBuilder::new()
+        let config = videscopy_domain::config::JobConfigBuilder::new()
             .source(tmp.path())
             .destination(&out)
             .build()
             .unwrap();
-        let progress = videcopy_engine::JobProgress::new();
+        let progress = videscopy_engine::JobProgress::new();
         progress.push_completed(
             "a.txt".into(),
             1,
-            videcopy_engine::CopyOutcome::Failed,
+            videscopy_engine::CopyOutcome::Failed,
             Some(src.to_string_lossy().into_owned()),
             Some(out.join("sub/a.txt").to_string_lossy().into_owned()),
         );
@@ -706,7 +706,7 @@ mod tests {
 
     #[test]
     fn ignored_settings_are_reported_to_the_page() {
-        let mut config = videcopy_domain::config::JobConfigBuilder::new()
+        let mut config = videscopy_domain::config::JobConfigBuilder::new()
             .source("a")
             .destination("b")
             .build()
@@ -808,7 +808,7 @@ mod tests {
     #[test]
     fn start_job_copies_files_and_reports_finished() {
         use std::fs;
-        use videcopy_domain::config::JobConfigBuilder;
+        use videscopy_domain::config::JobConfigBuilder;
 
         let src = tempfile::tempdir().unwrap();
         let dst = tempfile::tempdir().unwrap();
@@ -843,7 +843,7 @@ mod tests {
     #[test]
     fn start_job_dry_run_copies_nothing() {
         use std::fs;
-        use videcopy_domain::config::JobConfigBuilder;
+        use videscopy_domain::config::JobConfigBuilder;
 
         let src = tempfile::tempdir().unwrap();
         let dst = tempfile::tempdir().unwrap();
@@ -876,7 +876,7 @@ mod tests {
     #[test]
     fn cancel_job_sets_cancel_flag() {
         use std::fs;
-        use videcopy_domain::config::JobConfigBuilder;
+        use videscopy_domain::config::JobConfigBuilder;
 
         let src = tempfile::tempdir().unwrap();
         let dst = tempfile::tempdir().unwrap();
@@ -907,7 +907,7 @@ mod tests {
     #[test]
     fn start_second_job_cancels_first_and_succeeds() {
         use std::fs;
-        use videcopy_domain::config::JobConfigBuilder;
+        use videscopy_domain::config::JobConfigBuilder;
 
         let src = tempfile::tempdir().unwrap();
         let dst = tempfile::tempdir().unwrap();
@@ -937,8 +937,8 @@ mod tests {
     #[test]
     fn start_job_with_purge_removes_orphan() {
         use std::fs;
-        use videcopy_domain::config::{JobConfigBuilder};
-        use videcopy_domain::policy::CopyMode;
+        use videscopy_domain::config::{JobConfigBuilder};
+        use videscopy_domain::policy::CopyMode;
 
         let src = tempfile::tempdir().unwrap();
         let dst = tempfile::tempdir().unwrap();
@@ -979,7 +979,7 @@ mod tests {
     #[test]
     fn get_queue_items_empty_after_job_completes() {
         use std::fs;
-        use videcopy_domain::config::JobConfigBuilder;
+        use videscopy_domain::config::JobConfigBuilder;
 
         let src = tempfile::tempdir().unwrap();
         let dst = tempfile::tempdir().unwrap();
@@ -1014,7 +1014,7 @@ mod tests {
     #[test]
     fn get_recent_completions_reports_copied_files() {
         use std::fs;
-        use videcopy_domain::config::JobConfigBuilder;
+        use videscopy_domain::config::JobConfigBuilder;
 
         let src = tempfile::tempdir().unwrap();
         let dst = tempfile::tempdir().unwrap();
@@ -1049,7 +1049,7 @@ mod tests {
     #[test]
     fn get_recent_completions_since_seq_filters_old_items() {
         use std::fs;
-        use videcopy_domain::config::JobConfigBuilder;
+        use videscopy_domain::config::JobConfigBuilder;
 
         let src = tempfile::tempdir().unwrap();
         let dst = tempfile::tempdir().unwrap();
@@ -1085,7 +1085,7 @@ mod tests {
     #[test]
     fn pause_resume_toggle_flags() {
         use std::fs;
-        use videcopy_domain::config::JobConfigBuilder;
+        use videscopy_domain::config::JobConfigBuilder;
 
         let src = tempfile::tempdir().unwrap();
         let dst = tempfile::tempdir().unwrap();
@@ -1133,7 +1133,7 @@ mod tests {
     #[test]
     fn active_queue_visible_while_job_runs() {
         use std::fs;
-        use videcopy_domain::config::JobConfigBuilder;
+        use videscopy_domain::config::JobConfigBuilder;
 
         let src = tempfile::tempdir().unwrap();
         let dst = tempfile::tempdir().unwrap();
@@ -1176,7 +1176,7 @@ mod tests {
     #[test]
     fn failed_item_appears_in_completions() {
         use std::fs;
-        use videcopy_domain::config::JobConfigBuilder;
+        use videscopy_domain::config::JobConfigBuilder;
 
         let src = tempfile::tempdir().unwrap();
         let dst = tempfile::tempdir().unwrap();
@@ -1235,8 +1235,8 @@ mod tests {
 mod real_file_tests {
     use super::*;
     use std::path::{Path, PathBuf};
-    use videcopy_domain::config::JobConfigBuilder;
-    use videcopy_domain::policy::{ComparePolicy, CopyMode, FilterPolicy};
+    use videscopy_domain::config::JobConfigBuilder;
+    use videscopy_domain::policy::{ComparePolicy, CopyMode, FilterPolicy};
 
     const ORIGINAL_TEMP: &str =
         r"D:\Code\PersonalDev\RichCopy\test_files\original\Temp";
@@ -1273,7 +1273,7 @@ mod real_file_tests {
     }
 
     /// Start a job and block until finished (or panic after 120 s).
-    fn run_copy(config: &videcopy_domain::config::JobConfig) -> ProgressSnapshot {
+    fn run_copy(config: &videscopy_domain::config::JobConfig) -> ProgressSnapshot {
         let json = serde_json::to_string(config).expect("serialise config");
         let state = JobState::default();
         start_job_inner(&json, &state).expect("start_job_inner");

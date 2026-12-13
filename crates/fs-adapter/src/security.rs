@@ -4,7 +4,7 @@ use std::io;
 use std::path::Path;
 use std::ptr;
 
-use videcopy_domain::policy::SecurityCopyFields;
+use videscopy_domain::policy::SecurityCopyFields;
 use windows::Win32::Foundation::{HLOCAL, LocalFree, WIN32_ERROR};
 use windows::Win32::Security::Authorization::{
     GetNamedSecurityInfoW, SE_FILE_OBJECT, SetNamedSecurityInfoW,

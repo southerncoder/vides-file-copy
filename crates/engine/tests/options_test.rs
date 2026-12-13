@@ -5,12 +5,12 @@ mod common;
 use std::fs;
 
 use common::*;
-use videcopy_domain::policy::{
+use videscopy_domain::policy::{
     CopyMode, LoggingPolicy, MetadataPolicy,
 };
 #[cfg(windows)]
-use videcopy_domain::policy::SecurityCopyFields;
-use videcopy_domain::validate::validate;
+use videscopy_domain::policy::SecurityCopyFields;
+use videscopy_domain::validate::validate;
 
 #[test]
 fn set_date_is_applied() {

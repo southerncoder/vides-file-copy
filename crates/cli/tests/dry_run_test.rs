@@ -8,7 +8,7 @@ fn dry_run_lists_what_purge_would_delete() {
     fs::create_dir_all(&dst).unwrap();
     fs::write(dst.join("orphan.txt"), "x").unwrap();
 
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_videcopy"))
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_videscopy"))
         .arg("copy")
         .arg(&src)
         .arg("--destination")
@@ -29,12 +29,12 @@ fn profile_with_hooks_needs_allow_hooks() {
     let (src, dst) = (tmp.path().join("src"), tmp.path().join("dst"));
     fs::create_dir_all(&src).unwrap();
     fs::write(src.join("a.txt"), "a").unwrap();
-    let videcopy = || {
-        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_videcopy"));
-        command.env("VIDECOPY_PROFILE_DIR", tmp.path().join("profiles"));
+    let videscopy = || {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_videscopy"));
+        command.env("VIDESCOPY_PROFILE_DIR", tmp.path().join("profiles"));
         command
     };
-    let saved = videcopy()
+    let saved = videscopy()
         .args(["profile", "save", "p"])
         .arg(&src)
         .arg("--destination")
@@ -44,12 +44,12 @@ fn profile_with_hooks_needs_allow_hooks() {
         .unwrap();
     assert!(saved.status.success(), "{}", String::from_utf8_lossy(&saved.stderr));
 
-    let refused = videcopy().args(["profile", "run", "p"]).output().unwrap();
+    let refused = videscopy().args(["profile", "run", "p"]).output().unwrap();
     assert!(!refused.status.success());
     assert!(String::from_utf8_lossy(&refused.stderr).contains("some-hook-program"));
     assert!(!dst.exists());
 
-    let allowed = videcopy().args(["profile", "run", "p", "--allow-hooks"]).output().unwrap();
+    let allowed = videscopy().args(["profile", "run", "p", "--allow-hooks"]).output().unwrap();
     assert!(allowed.status.success(), "{}", String::from_utf8_lossy(&allowed.stderr));
 }
 
@@ -59,12 +59,12 @@ fn profile_run_prints_ignored_settings() {
     let (src, dst) = (tmp.path().join("src"), tmp.path().join("dst"));
     fs::create_dir_all(&src).unwrap();
     fs::write(src.join("a.txt"), "a").unwrap();
-    let videcopy = || {
-        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_videcopy"));
-        command.env("VIDECOPY_PROFILE_DIR", tmp.path().join("profiles"));
+    let videscopy = || {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_videscopy"));
+        command.env("VIDESCOPY_PROFILE_DIR", tmp.path().join("profiles"));
         command
     };
-    let saved = videcopy()
+    let saved = videscopy()
         .args(["profile", "save", "p"])
         .arg(&src)
         .arg("--destination")
@@ -74,7 +74,7 @@ fn profile_run_prints_ignored_settings() {
         .unwrap();
     assert!(saved.status.success(), "{}", String::from_utf8_lossy(&saved.stderr));
 
-    let run = videcopy().args(["profile", "run", "p"]).output().unwrap();
+    let run = videscopy().args(["profile", "run", "p"]).output().unwrap();
 
     let text = [run.stdout, run.stderr].concat();
     let text = String::from_utf8_lossy(&text);

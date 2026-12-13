@@ -9,9 +9,9 @@ use std::path::{Path, PathBuf};
 use common::*;
 use proptest::prelude::*;
 use proptest::sample::select;
-use videcopy_domain::config::JobConfig;
-use videcopy_domain::policy::{CopyMode, ErrorPolicy, PurgePolicy};
-use videcopy_engine::CopyEngine;
+use videscopy_domain::config::JobConfig;
+use videscopy_domain::policy::{CopyMode, ErrorPolicy, PurgePolicy};
+use videscopy_engine::CopyEngine;
 
 const NAMES: [&str; 3] = ["x", "y", "z"];
 
@@ -95,7 +95,7 @@ proptest! {
 
         build(config(&t, purge()), failing).run().unwrap();
 
-        let trash = t.dst.join(".videcopy-trash");
+        let trash = t.dst.join(".videscopy-trash");
         let runs: Vec<PathBuf> = fs::read_dir(&trash)
             .map(|entries| entries.map(|e| e.unwrap().path()).collect())
             .unwrap_or_default();

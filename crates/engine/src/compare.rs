@@ -19,8 +19,8 @@
 use std::path::Path;
 use std::time::SystemTime;
 
-use videcopy_domain::policy::{ComparePolicy, SizePredicate, TimestampPredicate};
-use videcopy_fs_adapter::walk::WalkEntry;
+use videscopy_domain::policy::{ComparePolicy, SizePredicate, TimestampPredicate};
+use videscopy_fs_adapter::walk::WalkEntry;
 
 /// Decide whether `src_entry` should be copied to `dst_path`.
 ///
@@ -150,8 +150,8 @@ fn dst_file_attributes(path: &Path) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use videcopy_domain::policy::{ComparePolicy, SizePredicate, TimestampPredicate};
-    use videcopy_fs_adapter::walk::WalkEntry;
+    use videscopy_domain::policy::{ComparePolicy, SizePredicate, TimestampPredicate};
+    use videscopy_fs_adapter::walk::WalkEntry;
     use std::path::PathBuf;
     use tempfile::NamedTempFile;
 
@@ -393,7 +393,7 @@ mod tests {
 #[cfg(test)]
 mod tolerance_tests {
     use super::*;
-    use videcopy_domain::policy::{ComparePolicy, TimestampPredicate};
+    use videscopy_domain::policy::{ComparePolicy, TimestampPredicate};
 
     #[test]
     fn times_within_tolerance_are_the_same() {

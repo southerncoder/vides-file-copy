@@ -15,7 +15,7 @@ use tempfile::TempDir;
 // ── helpers ──────────────────────────────────────────────────────────────────
 
 fn richcopy() -> Command {
-    Command::cargo_bin("videcopy").expect("richcopy binary not found — run `cargo build -p richcopy` first")
+    Command::cargo_bin("videscopy").expect("richcopy binary not found — run `cargo build -p richcopy` first")
 }
 
 /// Create a temporary directory and return the guard so it lives for the test.
@@ -23,11 +23,11 @@ fn tempdir() -> TempDir {
     tempfile::tempdir().expect("create tempdir")
 }
 
-/// Build a profile-isolated `richcopy` command: sets `VIDECOPY_PROFILE_DIR` to
+/// Build a profile-isolated `richcopy` command: sets `VIDESCOPY_PROFILE_DIR` to
 /// `profile_dir` so tests don't pollute the real user config.
 fn richcopy_with_profiles(profile_dir: &TempDir) -> Command {
     let mut cmd = richcopy();
-    cmd.env("VIDECOPY_PROFILE_DIR", profile_dir.path());
+    cmd.env("VIDESCOPY_PROFILE_DIR", profile_dir.path());
     cmd
 }
 

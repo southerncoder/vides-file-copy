@@ -4,7 +4,7 @@ use std::fs::{self, File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use videcopy_fs_adapter::walk::LOCK_FILE;
+use videscopy_fs_adapter::walk::LOCK_FILE;
 
 pub(crate) struct DestinationLock {
     file: File,

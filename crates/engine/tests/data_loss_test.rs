@@ -5,10 +5,10 @@ use std::path::Path;
 use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
 
-use videcopy_domain::policy::{
+use videscopy_domain::policy::{
     CollisionPolicy, ComparePolicy, CopyMode, FilterPolicy, SizePredicate, TimestampPredicate,
 };
-use videcopy_engine::CopyOutcome;
+use videscopy_engine::CopyOutcome;
 
 mod common;
 use common::*;

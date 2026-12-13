@@ -1,14 +1,14 @@
 ﻿[package]
-name = "videcopy-engine"
+name = "videscopy-engine"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
 
 [dependencies]
-videcopy-domain = { path = "../domain" }
-videcopy-fs-adapter = { path = "../fs-adapter" }
-videcopy-verify-log = { path = "../verify-log" }
+videscopy-domain = { path = "../domain" }
+videscopy-fs-adapter = { path = "../fs-adapter" }
+videscopy-verify-log = { path = "../verify-log" }
 crossbeam-channel = { workspace = true }
 tracing = { workspace = true }
 anyhow = { workspace = true }
@@ -16,7 +16,7 @@ same-file = "1"
 
 [dev-dependencies]
 proptest = "1"
-videcopy-fs-adapter = { path = "../fs-adapter" }
+videscopy-fs-adapter = { path = "../fs-adapter" }
 tempfile = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]

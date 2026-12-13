@@ -4,9 +4,9 @@
 use std::fs;
 use std::sync::Arc;
 
-use videcopy_domain::config::JobConfigBuilder;
-use videcopy_domain::policy::{ComparePolicy, CopyMode, FilterPolicy, SizePredicate, TimestampPredicate, VerifyPolicy};
-use videcopy_engine::engine::CopyEngine;
+use videscopy_domain::config::JobConfigBuilder;
+use videscopy_domain::policy::{ComparePolicy, CopyMode, FilterPolicy, SizePredicate, TimestampPredicate, VerifyPolicy};
+use videscopy_engine::engine::CopyEngine;
 
 /// Copy a directory tree and assert all files appear in destination.
 #[test]

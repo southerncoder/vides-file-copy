@@ -1,20 +1,20 @@
 ﻿//! Profile management: save/load/list/show named `JobConfig` profiles.
 //!
-//! Profiles are stored as JSON files in `%APPDATA%\richcopy\profiles\` on Windows
-//! and `~/.config/richcopy/profiles/` on Unix-like systems.
+//! Profiles are stored as JSON files in `%APPDATA%\videscopy\profiles\` on Windows
+//! and `~/.config/videscopy/profiles/` on Unix-like systems.
 
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 
-use videcopy_domain::config::JobConfig;
+use videscopy_domain::config::JobConfig;
 
 /// Return the directory where profiles are stored, creating it if absent.
 ///
-/// The env-var `VIDECOPY_PROFILE_DIR` overrides the default location; this is
+/// The env-var `VIDESCOPY_PROFILE_DIR` overrides the default location; this is
 /// used in integration tests to redirect writes to a temporary directory.
 pub fn profile_dir() -> Result<PathBuf> {
-    if let Ok(override_dir) = std::env::var("VIDECOPY_PROFILE_DIR") {
+    if let Ok(override_dir) = std::env::var("VIDESCOPY_PROFILE_DIR") {
         let dir = PathBuf::from(override_dir);
         std::fs::create_dir_all(&dir)
             .with_context(|| format!("creating profile directory {}", dir.display()))?;
@@ -22,7 +22,7 @@ pub fn profile_dir() -> Result<PathBuf> {
     }
     let base = dirs::config_dir()
         .ok_or_else(|| anyhow::anyhow!("cannot determine config directory"))?;
-    let dir = base.join("videcopy").join("profiles");
+    let dir = base.join("videscopy").join("profiles");
     std::fs::create_dir_all(&dir)
         .with_context(|| format!("creating profile directory {}", dir.display()))?;
     Ok(dir)

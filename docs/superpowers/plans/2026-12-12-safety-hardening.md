@@ -1,8 +1,8 @@
-# VideCopy Safety Hardening Implementation Plan
+# VidesCopy Safety Hardening Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** VideCopy never loses data silently, behaves the same on Windows, macOS and Linux, and does only what its options say.
+**Goal:** VidesCopy never loses data silently, behaves the same on Windows, macOS and Linux, and does only what its options say.
 
 **Architecture:** Every file goes to a temp file beside its target, is flushed, then renamed over the target. A shared `JobControl` carries cancel and pause into every loop. Destructive steps (purge, move) run only after a complete, successful enumeration and copy, and purge moves files to a quarantine folder.
 
@@ -18,7 +18,7 @@
 - New `JobConfig` fields carry `#[serde(default)]`, so saved profiles still load.
 - A dry run writes nothing and runs no hooks.
 - An option that cannot be honoured is an error or a printed warning, never silently ignored.
-- Reserved names in a destination: `.videcopy-trash`, `.videcopy.lock`, `.vcpart-*`.
+- Reserved names in a destination: `.videscopy-trash`, `.videscopy.lock`, `.vcpart-*`.
 - New dependencies allowed: `sha2`, `filetime` (already in the workspace), `unicode-normalization` (macOS), `xattr` (Unix). No others without a reason in the commit message.
 
 ## Review Focus
@@ -71,7 +71,7 @@ fn a_failed_copy_is_counted_and_keeps_the_source_on_move() {
     assert!(src.join("a.txt").exists());
 }
 ```
-- [ ] **Step 2:** `cargo test -p videcopy-engine --test fault_test` fails: no `with_adapter`.
+- [ ] **Step 2:** `cargo test -p videscopy-engine --test fault_test` fails: no `with_adapter`.
 - [ ] **Step 3:** Add the constructor; `new` delegates to it. Move the helpers.
 - [ ] **Step 4:** Test passes. Commit `test: injectable filesystem faults`.
 
@@ -137,11 +137,11 @@ Verifying right after a write can read back cached pages.
 - CLI `--purge-permanently`, `--max-purge-percent <0-100>`.
 
 - [ ] **Step 1: Failing tests**
-  - `purged_files_go_to_quarantine`: orphan `sub/x.txt` ends at `dst/.videcopy-trash/<run-id>/sub/x.txt`.
+  - `purged_files_go_to_quarantine`: orphan `sub/x.txt` ends at `dst/.videscopy-trash/<run-id>/sub/x.txt`.
   - `quarantine_is_never_purged`: a second run leaves it.
   - `purge_refuses_past_the_limit`: 20 orphans, 5 kept → `purge_refused == Some(20)`, all 25 remain.
   - `purge_refuses_an_empty_source`: empty source, 3 files in dst → nothing removed, `!is_success()`.
-  - `source_reserved_names_are_not_copied`: `src/.videcopy-trash/y` does not appear in dst.
+  - `source_reserved_names_are_not_copied`: `src/.videscopy-trash/y` does not appear in dst.
 - [ ] **Step 2:** Run; all fail.
 - [ ] **Step 3:** Two passes: collect candidates, then decide. Refuse when nothing is expected and candidates exist, or candidates > 10 and exceed `max_percent` of destination files. Move with `rename` (same volume). `<run-id>` is UTC seconds plus pid. A dry run lists candidates and the refusal.
 - [ ] **Step 4:** Tests pass; update existing purge tests that expect deletion. Commit `feat: recoverable, bounded purge`.
@@ -185,7 +185,7 @@ impl JobControl {
 
 **Files:** Create `crates/engine/src/lock.rs`. Modify `engine.rs`, `gui/src/commands.rs`.
 
-**Interfaces — Produces:** `DestinationLock::acquire(dst: &Path) -> anyhow::Result<DestinationLock>` using `File::try_lock` on `dst/.videcopy.lock`; drop unlocks and removes the file. `JobHandle.thread: Option<JoinHandle<()>>`.
+**Interfaces — Produces:** `DestinationLock::acquire(dst: &Path) -> anyhow::Result<DestinationLock>` using `File::try_lock` on `dst/.videscopy.lock`; drop unlocks and removes the file. `JobHandle.thread: Option<JoinHandle<()>>`.
 
 - [ ] **Step 1: Failing tests**
   - `a_second_job_on_the_same_destination_is_refused`: hold the lock, `run()` errors with "another job".

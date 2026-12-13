@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use tracing::{error, info, warn};
-use videcopy_domain::config::JobConfig;
-use videcopy_fs_adapter::walk::{QUARANTINE_DIR, is_reserved_name};
+use videscopy_domain::config::JobConfig;
+use videscopy_fs_adapter::walk::{QUARANTINE_DIR, is_reserved_name};
 
 use crate::filter::glob_match;
 use crate::paths::path_key;

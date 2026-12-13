@@ -8,7 +8,7 @@ mod profile;
 
 /// VidesCopy — high-performance parallel file copy utility.
 #[derive(Debug, Parser)]
-#[command(name = "videcopy", version, about, long_about = None)]
+#[command(name = "videscopy", version, about, long_about = None)]
 struct App {
     #[command(subcommand)]
     command: Command,
@@ -70,7 +70,7 @@ fn run_copy(cli: args::Cli) -> Result<()> {
     init::setup_tracing(verbose, quiet);
 
     let config = cli.into_job_config()?;
-    let engine = videcopy_engine::engine::CopyEngine::new(config.into_arc());
+    let engine = videscopy_engine::engine::CopyEngine::new(config.into_arc());
 
     let result = if show_progress {
         run_with_progress(engine, preprocess)?
@@ -113,9 +113,9 @@ fn run_copy(cli: args::Cli) -> Result<()> {
 /// Run the engine in a background thread and poll its progress counter,
 /// printing a live one-line bar to stderr approximately 4 times per second.
 fn run_with_progress(
-    engine: videcopy_engine::engine::CopyEngine,
+    engine: videscopy_engine::engine::CopyEngine,
     preprocess: bool,
-) -> Result<videcopy_engine::EngineResult> {
+) -> Result<videscopy_engine::EngineResult> {
     use std::time::Duration;
 
     let progress = engine.progress();
@@ -191,7 +191,7 @@ fn cli() -> Result<()> {
     let effective_args: &[std::ffi::OsString] = if compat::is_legacy(&raw_args) {
         eprintln!(
             "DEPRECATION: legacy RichCopy flag syntax detected. \
-             Please migrate to: videcopy copy <SOURCE> --destination <DEST> [OPTIONS]\n"
+             Please migrate to: videscopy copy <SOURCE> --destination <DEST> [OPTIONS]\n"
         );
         translated = compat::translate(&raw_args).map_err(|e| anyhow::anyhow!(e))?;
         &translated
@@ -220,7 +220,7 @@ fn cli() -> Result<()> {
                         hooks.join("\n  ")
                     );
                 }
-                let engine = videcopy_engine::engine::CopyEngine::new(config.into_arc());
+                let engine = videscopy_engine::engine::CopyEngine::new(config.into_arc());
                 let result = engine.run()?;
                 eprintln!(
                     "Done: {} copied, {} skipped, {} failed, {} purged, {} bytes",

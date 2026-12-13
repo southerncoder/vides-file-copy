@@ -6,11 +6,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use crossbeam_channel::Sender;
-use videcopy_domain::JobControl;
-use videcopy_domain::config::{JobConfig, JobConfigBuilder};
-use videcopy_domain::policy::CopyMode;
-use videcopy_engine::CopyEngine;
-use videcopy_fs_adapter::{CopyOptions, FilesystemAdapter, FsError, LocalAdapter, WalkEntry};
+use videscopy_domain::JobControl;
+use videscopy_domain::config::{JobConfig, JobConfigBuilder};
+use videscopy_domain::policy::CopyMode;
+use videscopy_engine::CopyEngine;
+use videscopy_fs_adapter::{CopyOptions, FilesystemAdapter, FsError, LocalAdapter, WalkEntry};
 
 pub fn write(path: impl AsRef<Path>, content: &str) {
     fs::create_dir_all(path.as_ref().parent().unwrap()).unwrap();
