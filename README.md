@@ -1,6 +1,6 @@
 # vides-file-copy
 
-**VideCopy**: a parallel, safety-first file copy tool for the command line and desktop, written in Rust and inspired by Robocopy and its RichCopy cousin.
+**VidesCopy**: a parallel, safety-first file copy tool for the command line and desktop, written in Rust and inspired by Robocopy and its RichCopy cousin.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Rust 2024](https://img.shields.io/badge/rust-2024%20edition-orange.svg)](Cargo.toml)
@@ -19,7 +19,7 @@ The desktop app, shown on Linux.
 
 ## Why
 
-Copy tools are easy to write and easy to lose data with. VideCopy keeps the familiar Robocopy/RichCopy options and is cautious about anything destructive.
+Copy tools are easy to write and easy to lose data with. VidesCopy keeps the familiar Robocopy/RichCopy options and is cautious about anything destructive.
 
 - **No half-written files.** Each file is written to a temporary name, then renamed into place.
 - **Moves are verified.** `--move` deletes a source file only after its copy passes a hash check and the source is unchanged.
@@ -137,4 +137,4 @@ Created and maintained by [SouthernCoder](https://github.com/southerncoder).
 
 Released under the [MIT License](LICENSE). Copyright © 2026 [SouthernCoder](https://github.com/southerncoder).
 
-VideCopy is an independent project. It is not affiliated with or endorsed by Microsoft. Robocopy and RichCopy are Microsoft's.
+VidesCopy is an independent project. It is not affiliated with or endorsed by Microsoft. Robocopy and RichCopy are Microsoft's.

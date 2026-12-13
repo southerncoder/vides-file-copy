@@ -6,7 +6,7 @@ mod compat;
 mod init;
 mod profile;
 
-/// RichCopy — high-performance parallel file copy utility.
+/// VidesCopy — high-performance parallel file copy utility.
 #[derive(Debug, Parser)]
 #[command(name = "videcopy", version, about, long_about = None)]
 struct App {

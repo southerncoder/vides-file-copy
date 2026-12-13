@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "VideCopy",
+  "productName": "VidesCopy",
   "version": "0.1.0",
   "identifier": "com.hoffmanutility.videcopy",
   "build": {
@@ -10,7 +10,7 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "VideCopy",
+        "title": "VidesCopy",
         "width": 960,
         "height": 700,
         "resizable": true,

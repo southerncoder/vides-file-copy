@@ -1,6 +1,6 @@
 {
   "identifier": "default",
-  "description": "VideCopy default capability set",
+  "description": "VidesCopy default capability set",
   "windows": ["main"],
   "permissions": [
     "core:default",

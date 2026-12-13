@@ -41,7 +41,7 @@ fn main() {
 
                 TrayIconBuilder::with_id("main")
                     .icon(icon)
-                    .tooltip("VideCopy — Idle")
+                    .tooltip("VidesCopy — Idle")
                     .on_tray_icon_event(|tray, event| {
                         use tauri::tray::TrayIconEvent;
                         if matches!(event, TrayIconEvent::Click { .. })

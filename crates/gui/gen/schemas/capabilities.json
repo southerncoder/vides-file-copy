@@ -1,1 +1,1 @@
-{"default":{"identifier":"default","description":"VideCopy default capability set","local":true,"windows":["main"],"permissions":["core:default","dialog:allow-open","notification:default"]}}
+{"default":{"identifier":"default","description":"VidesCopy default capability set","local":true,"windows":["main"],"permissions":["core:default","dialog:allow-open","notification:default"]}}

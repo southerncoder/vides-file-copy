@@ -504,9 +504,9 @@
           var total  = p.files_planned > 0 ? p.files_planned : (p.files_found || 0);
           var done   = (p.files_copied || 0) + (p.files_skipped || 0) + (p.files_failed || 0);
           var pct    = total > 0 ? Math.min(100, Math.round(done / total * 100)) : 0;
-          var tip    = p.finished ? 'VideCopy \u2014 Idle'
-                     : isPaused   ? 'VideCopy \u2014 Paused'
-                     : 'VideCopy \u2014 ' + pct + '% (' + fmtBytes(p.bytes_copied || 0) + ')';
+          var tip    = p.finished ? 'VidesCopy \u2014 Idle'
+                     : isPaused   ? 'VidesCopy \u2014 Paused'
+                     : 'VidesCopy \u2014 ' + pct + '% (' + fmtBytes(p.bytes_copied || 0) + ')';
           invoke('update_tray_tooltip', { label: tip }).catch(function () {});
         }
         if (p && p.finished) {
@@ -527,7 +527,7 @@
     function sendJobNotification(p) {
       if (!('Notification' in window)) return;
       var elapsed = jobStartTime ? Math.round((Date.now() - jobStartTime) / 1000) + 's' : '';
-      var title = p.error ? 'VideCopy \u2014 Job Failed' : 'VideCopy \u2014 Job Complete';
+      var title = p.error ? 'VidesCopy \u2014 Job Failed' : 'VidesCopy \u2014 Job Complete';
       var body  = (p.files_copied  || 0).toLocaleString() + ' copied, '
                 + (p.files_skipped || 0).toLocaleString() + ' skipped, '
                 + (p.files_failed  || 0).toLocaleString() + ' failed'
@@ -626,7 +626,7 @@
       var badge = document.getElementById('fail-badge');
       badge.textContent = '0'; badge.style.display = 'none';
       Object.keys(workerSpeed).forEach(function (k) { delete workerSpeed[k]; });
-      invoke('update_tray_tooltip', { label: 'VideCopy \u2014 Idle' }).catch(function () {});
+      invoke('update_tray_tooltip', { label: 'VidesCopy \u2014 Idle' }).catch(function () {});
       lastSeq = 0; failCount = 0; jobStartTime = null;
       setQueueFilter('all');
     }

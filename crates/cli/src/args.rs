@@ -12,7 +12,7 @@ use videcopy_domain::policy::{
     SizePredicate, TimestampFields, TimestampPredicate, VerifyPolicy,
 };
 
-/// RichCopy — high-performance parallel file copy utility.
+/// VidesCopy — high-performance parallel file copy utility.
 #[derive(Debug, Parser)]
 #[command(version, about, long_about = None)]
 pub struct Cli {
