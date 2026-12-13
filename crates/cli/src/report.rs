@@ -125,9 +125,28 @@ pub fn format_line(status: &Status, typed: &str, long: Option<&str>) -> String {
     line
 }
 
+fn takes_value(arg: &Arg) -> bool {
+    matches!(arg.get_action(), ArgAction::Set | ArgAction::Append)
+}
+
+/// Whether the token after `token` is the value of the option it names.
+pub fn takes_next_value(command: &clap::Command, token: &str) -> bool {
+    let named = named_by(command, token);
+    let Some((last, _)) = named.last() else {
+        return false;
+    };
+    // The value is attached in `--long=value` and in `-dvalue`.
+    let attached = if token.starts_with("--") {
+        token.contains('=')
+    } else {
+        token.len() > named.len() + 1
+    };
+    takes_value(last) && !attached
+}
+
 /// The arguments of `command` named by one command-line token, each with the
 /// spelling typed. A cluster of short flags such as `-nP` names several.
-fn named_by<'a>(command: &'a clap::Command, token: &str) -> Vec<(&'a Arg, String)> {
+pub fn named_by<'a>(command: &'a clap::Command, token: &str) -> Vec<(&'a Arg, String)> {
     if let Some(long) = token.strip_prefix("--") {
         let long = long.split('=').next().unwrap_or(long);
         return command
@@ -145,7 +164,7 @@ fn named_by<'a>(command: &'a clap::Command, token: &str) -> Vec<(&'a Arg, String
         };
         named.push((arg, format!("-{short}")));
         // What follows a flag that takes a value is the value.
-        if matches!(arg.get_action(), ArgAction::Set | ArgAction::Append) {
+        if takes_value(arg) {
             break;
         }
     }
@@ -191,7 +210,7 @@ pub fn legacy_lines(typed: &[compat::Typed], windows: bool) -> Vec<(Status, Stri
                 lines.extend(modern_lines(&command, &[OsString::from(&flag.token)], windows));
                 continue;
             }
-            // /QA
+            // /QA and /L
             (None, None) => Some(Status::Ok),
         };
         if let Some(status) = status {

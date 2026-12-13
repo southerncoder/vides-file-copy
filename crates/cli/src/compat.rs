@@ -13,7 +13,10 @@
 
 use std::ffi::OsString;
 
-use crate::report::Status;
+use clap::CommandFactory;
+
+use crate::args::Cli;
+use crate::report::{self, Status};
 
 /// A flag as typed in a legacy command line.
 #[derive(Debug, PartialEq)]
@@ -36,8 +39,9 @@ pub struct Translated {
 }
 
 /// Flags with no modern counterpart: `/CNF` (ignored), `/EA` (FTP account,
-/// takes a value) and `/QA` (append to the log, which is the default).
-const UNTRANSLATED: &[&str] = &["/CNF", "/EA", "/QA"];
+/// takes a value), `/L` (written before `/SD`, which does the work) and `/QA`
+/// (append to the log, which is the default).
+const UNTRANSLATED: &[&str] = &["/CNF", "/EA", "/L", "/QA"];
 
 /// Recognized first-level subcommands — anything NOT in this list triggers
 /// legacy-mode detection.
@@ -179,9 +183,13 @@ pub fn is_legacy(args: &[OsString]) -> bool {
 
 /// Whether `token` is a flag, and so cannot be the value of the flag before it.
 /// A lone leading `/` is not enough: Unix paths start with one.
-fn is_flag(token: &OsString) -> bool {
+fn is_flag(command: &clap::Command, token: &OsString) -> bool {
     let token = token.to_string_lossy();
+    // `-h` and `-V` are clap's own and are not listed among the arguments.
     token.starts_with("--")
+        || token == "-h"
+        || token == "-V"
+        || !report::named_by(command, &token).is_empty()
         || UNTRANSLATED
             .iter()
             .copied()
@@ -226,16 +234,24 @@ pub fn translate(args: &[OsString]) -> Result<Translated, String> {
         dest,
     ];
     let mut typed = Vec::new();
+    let command = Cli::command();
+    let is_value = |next: &&OsString| !is_flag(&command, next);
 
     let mut rest = args[3..].iter().peekable();
     while let Some(arg) = rest.next() {
         let token = arg.to_string_lossy().into_owned();
+        // Everything after `--` is a source to clap, so no flag is applied.
+        if token == "--" {
+            out.push(arg.clone());
+            out.extend(rest.cloned());
+            break;
+        }
         let mut long = None;
         let mut problem = None;
 
         if let Some(modern) = lookup(VALUE_FLAGS, &token) {
             long = Some(modern);
-            match rest.next_if(|next| !is_flag(next)) {
+            match rest.next_if(is_value) {
                 Some(value) => out.extend([OsString::from(modern), value.clone()]),
                 None => problem = Some(Status::Error("needs a value")),
             }
@@ -243,12 +259,12 @@ pub fn translate(args: &[OsString]) -> Result<Translated, String> {
             long = Some(modern);
             out.push(OsString::from(modern));
         } else if token.eq_ignore_ascii_case("/EA") {
-            rest.next_if(|next| !is_flag(next));
+            rest.next_if(is_value);
             problem = Some(Status::Error("FTP is not supported"));
         } else if token.eq_ignore_ascii_case("/CNF") {
             problem = Some(Status::Warning("no longer supported, ignored"));
-        } else if token.eq_ignore_ascii_case("/QA") {
-            // Append is the default.
+        } else if token.eq_ignore_ascii_case("/QA") || token.eq_ignore_ascii_case("/L") {
+            // Nothing to add.
         } else if token.starts_with('/') {
             // Passed through, clap would take it for another source path.
             problem = Some(Status::Error("unknown option"));
@@ -257,6 +273,10 @@ pub fn translate(args: &[OsString]) -> Result<Translated, String> {
             out.push(arg.clone());
             if !token.starts_with('-') {
                 continue;
+            }
+            // Its value goes with it, even one that starts with `/`.
+            if report::takes_next_value(&command, &token) {
+                out.extend(rest.next_if(is_value).cloned());
             }
         }
 
@@ -420,6 +440,68 @@ mod tests {
             [typed("--threads", None, None), typed("--verify", None, None)]
         );
         assert_eq!(options(&t), args(&["--threads", "2", "--verify"]));
+    }
+
+    #[test]
+    fn a_short_flag_is_not_a_value() {
+        for short in ["-n", "-nP", "-h", "-V"] {
+            let t = legacy(&["/TD", short]);
+            assert_eq!(
+                t.typed[0],
+                typed("/TD", Some("--threads"), Some(Status::Error("needs a value"))),
+                "{short}"
+            );
+            assert_eq!(t.typed[1], typed(short, None, None), "{short}");
+            assert_eq!(options(&t), args(&[short]), "{short}");
+
+            let t = legacy(&["/EA", short]);
+            assert_eq!(t.typed[1], typed(short, None, None), "{short}");
+            assert_eq!(options(&t), args(&[short]), "{short}");
+        }
+    }
+
+    #[test]
+    fn nothing_after_the_terminator_is_translated_or_recorded() {
+        let t = legacy(&["/CT", "--", "/P", "--verify", "/ZZ"]);
+        assert_eq!(t.typed, [typed("/CT", Some("--copy-timestamps"), None)]);
+        assert_eq!(
+            options(&t),
+            args(&["--copy-timestamps", "--", "/P", "--verify", "/ZZ"])
+        );
+    }
+
+    #[test]
+    fn a_modern_option_keeps_its_path_value() {
+        for flag in ["--log-file", "-nd"] {
+            let t = legacy(&[flag, "/tmp/x.log"]);
+            assert!(t.typed.iter().all(|f| f.problem.is_none()), "{flag}: {:?}", t.typed);
+            assert_eq!(t.typed.len(), 1, "{flag}");
+            assert_eq!(options(&t), args(&[flag, "/tmp/x.log"]), "{flag}");
+        }
+
+        // A value already attached leaves the next token alone.
+        for flag in ["--log-file=a", "-da", "--verify", "-n"] {
+            let t = legacy(&[flag, "/ZZ"]);
+            assert_eq!(
+                t.typed[1],
+                typed("/ZZ", None, Some(Status::Error("unknown option"))),
+                "{flag}"
+            );
+        }
+    }
+
+    #[test]
+    fn l_is_accepted_and_adds_nothing() {
+        let t = legacy(&["/l", "/SD", "5"]);
+        assert_eq!(
+            t.typed,
+            [typed("/l", None, None), typed("/SD", Some("--set-date"), None)]
+        );
+        assert_eq!(options(&t), args(&["--set-date", "5"]));
+        assert_eq!(
+            legacy(&["/TD", "/L"]).typed[0].problem,
+            Some(Status::Error("needs a value"))
+        );
     }
 
     #[test]

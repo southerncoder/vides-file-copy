@@ -185,3 +185,55 @@ fn profile_save_reports_and_refuses_on_error() {
     );
     assert!(!profiles.path().join("two.json").exists());
 }
+
+#[test]
+fn a_short_flag_after_a_value_flag_is_reported() {
+    let job = Job::new();
+    let output = job.legacy(&["/TD", "-n"]);
+    assert!(!output.status.success());
+    assert_eq!(
+        option_lines(&output),
+        ["error   /TD (--threads): needs a value", "ok      -n"]
+    );
+}
+
+#[test]
+fn nothing_after_the_terminator_is_reported_as_applied() {
+    let job = Job::new();
+    let output = job.legacy(&["-n", "--", "/P"]);
+    assert_eq!(option_lines(&output), ["ok      -n"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_modern_path_value_in_a_legacy_command_is_not_an_option() {
+    let job = Job::new();
+    let log = job.src.path().with_extension("log");
+    let output = job.legacy(&["-n", "--log-file", log.to_str().unwrap()]);
+    let _ = fs::remove_file(&log);
+    assert!(output.status.success());
+    assert_eq!(option_lines(&output), ["ok      -n", "ok      --log-file"]);
+}
+
+#[test]
+fn an_error_line_fails_even_with_help() {
+    let job = Job::new();
+    for flag in ["--help", "--version"] {
+        let output = job.legacy(&["/ZZ", flag]);
+        assert!(!output.status.success(), "{flag}");
+        assert_eq!(option_lines(&output), ["error   /ZZ: unknown option"], "{flag}");
+    }
+    assert!(job.legacy(&["--help"]).status.success());
+}
+
+#[test]
+fn legacy_l_with_a_date_is_accepted() {
+    let job = Job::new();
+    let output = job.legacy(&["/L", "/SD", "1000000000"]);
+    assert!(output.status.success());
+    assert_eq!(
+        option_lines(&output),
+        ["ok      /L", "ok      /SD (--set-date)"]
+    );
+    assert!(job.copied());
+}

@@ -224,7 +224,11 @@ fn cli() -> Result<()> {
             // The parser never saw the refused legacy flags, so name them first.
             let mut refused = legacy.unwrap_or_default();
             refused.retain(|(status, _)| matches!(status, report::Status::Error(_)));
-            report::print(&refused, false);
+            // --help and --version exit 0, which would hide an error line.
+            if report::print(&refused, false) && error.exit_code() == 0 {
+                error.print()?;
+                std::process::exit(1);
+            }
             error.exit();
         }
     };
