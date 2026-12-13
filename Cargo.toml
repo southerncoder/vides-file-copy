@@ -13,7 +13,7 @@ resolver = "2"
 version = "0.1.0"
 edition = "2024"
 authors = ["HoffmanUtilitySpotlight Contributors"]
-license = "UNLICENSED"
+license = "MIT"
 
 [workspace.dependencies]
 # Serialization
