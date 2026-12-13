@@ -1,7 +1,7 @@
 //! What a job asks for that this build cannot do.
 
 use crate::config::JobConfig;
-use crate::policy::{AttributeFilter, ConcurrencyPolicy, LogFields};
+use crate::policy::{AttributeFilter, ConcurrencyPolicy};
 
 /// `Err` refuses the job; `Ok` lists settings that will be ignored.
 pub fn validate(config: &JobConfig) -> Result<Vec<String>, String> {
@@ -40,9 +40,6 @@ pub fn validate(config: &JobConfig) -> Result<Vec<String>, String> {
     }
     if cfg!(windows) && concurrency.file_copy_block_size != default.file_copy_block_size {
         ignored.push("block size");
-    }
-    if config.logging.fields != LogFields::default() {
-        ignored.push("log field selection (every file is logged)");
     }
     Ok(ignored.iter().map(|name| format!("ignored setting: {name}")).collect())
 }

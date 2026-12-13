@@ -255,6 +255,16 @@ fn cli() -> Result<()> {
                 report::downgrade(&mut lines, long, "has no effect without /TSS, /TSD or /TSU");
             }
         }
+        if opts.log_file.is_none() {
+            for long in [
+                "--error-log", "--log-source-path", "--log-dest-path", "--log-copied",
+                "--log-purged-list", "--log-purged-count", "--log-purged-size",
+                "--log-copied-count", "--log-copied-size", "--log-src-count", "--log-src-size",
+                "--log-src-dirs", "--log-perf", "--log-elapsed",
+            ] {
+                report::downgrade(&mut lines, long, "has no effect without /QP");
+            }
+        }
     }
     if report::print(&lines, options.is_some_and(|opts| opts.quiet)) {
         std::process::exit(1);

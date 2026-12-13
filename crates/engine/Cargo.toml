@@ -16,6 +16,7 @@ same-file = "1"
 
 [dev-dependencies]
 filetime = { workspace = true }
+serde_json = { workspace = true }
 proptest = "1"
 videscopy-fs-adapter = { path = "../fs-adapter" }
 tempfile = { workspace = true }

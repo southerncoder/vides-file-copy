@@ -18,6 +18,8 @@ const SMALL_PURGE: u64 = 10;
 #[derive(Debug, Default)]
 pub(crate) struct PurgeOutcome {
     pub purged: u64,
+    /// Size of the purged files.
+    pub bytes: u64,
     pub failed: u64,
     /// Number of files left alone because removing them looked like a mistake.
     pub refused: Option<u64>,
@@ -136,6 +138,7 @@ pub(crate) fn purge_orphans(
     }
     let run = trash.join(run_id());
     for path in found {
+        let size = path.symlink_metadata().map_or(0, |m| m.len());
         let removed = if policy.permanent {
             std::fs::remove_file(&path)
         } else {
@@ -145,6 +148,7 @@ pub(crate) fn purge_orphans(
             Ok(()) => {
                 info!(path = %path.display(), "purged");
                 outcome.purged += 1;
+                outcome.bytes += size;
                 outcome.paths.push(path);
             }
             Err(e) => {

@@ -415,3 +415,69 @@ fn a_time_field_with_a_time_comparison_is_ok() {
         );
     }
 }
+
+const LOG_FIELDS: [&str; 14] = [
+    "/US", "/UD", "/UC", "/UPF", "/UPC", "/UPS", "/UFC", "/UCS", "/USC", "/USS", "/USD", "/UPR",
+    "/UET", "/UE",
+];
+
+#[test]
+fn log_field_options_with_a_log_file_are_ok() {
+    let job = Job::new();
+    let logs = tempfile::tempdir().unwrap();
+    let log = logs.path().join("job.log");
+    let mut options = vec!["/QP", log.to_str().unwrap()];
+    options.extend(LOG_FIELDS);
+
+    let output = job.legacy(&options);
+
+    assert!(output.status.success());
+    let lines = option_lines(&output);
+    assert_eq!(lines.len(), LOG_FIELDS.len() + 1);
+    assert!(lines.iter().all(|line| line.starts_with("ok ")), "{lines:?}");
+}
+
+#[test]
+fn log_field_options_without_a_log_file_warn() {
+    const WHY: &str = "has no effect without /QP";
+    let job = Job::new();
+
+    let output = job.legacy(&LOG_FIELDS);
+
+    assert!(output.status.success());
+    assert!(job.copied());
+    let lines = option_lines(&output);
+    assert_eq!(lines.len(), LOG_FIELDS.len());
+    for (line, flag) in lines.iter().zip(LOG_FIELDS) {
+        assert!(line.starts_with(&format!("warning {flag} (--")), "{line}");
+        assert!(line.ends_with(&format!("): {WHY}")), "{line}");
+    }
+
+    let output = job.modern(&["--error-log", "--log-copied", "--no-log"]);
+    assert!(output.status.success());
+    assert_eq!(
+        option_lines(&output),
+        [
+            format!("warning --error-log: {WHY}"),
+            format!("warning --log-copied: {WHY}"),
+            "ok      --no-log".to_owned(),
+        ]
+    );
+}
+
+#[test]
+fn a_failure_left_out_of_the_log_is_still_reported() {
+    let job = Job::new();
+    // A folder where the file should go makes the copy fail.
+    fs::create_dir(job.dst.path().join("a.txt")).unwrap();
+    let logs = tempfile::tempdir().unwrap();
+    let log = logs.path().join("job.log");
+
+    let output = job.legacy(&["/QP", log.to_str().unwrap(), "/UC"]);
+
+    assert!(!output.status.success());
+    let console = [&output.stdout, &output.stderr].map(|s| String::from_utf8_lossy(s).into_owned());
+    assert!(console.join("").contains("copy failed"), "{console:?}");
+    assert!(console[1].contains("1 failed"), "{console:?}");
+    assert!(!fs::read_to_string(&log).unwrap().contains("\"failed\""));
+}

@@ -6,7 +6,7 @@ use std::fs;
 
 use common::*;
 use videscopy_domain::policy::{
-    CopyMode, LoggingPolicy, MetadataPolicy,
+    ComparePolicy, CopyMode, LogFields, LoggingPolicy, MetadataPolicy, SizePredicate,
 };
 #[cfg(windows)]
 use videscopy_domain::policy::SecurityCopyFields;
@@ -172,4 +172,138 @@ fn silencing_ignored_settings_keeps_refusals() {
 
     assert!(engine(cfg).without_ignored_setting_warnings().run().is_err());
     assert!(!dst.join("a.txt").exists());
+}
+
+// ─── Log field selection ─────────────────────────────────────────────────────
+
+/// Runs a purging job over one copied, one skipped, one failing and one orphan
+/// file in two folders, and returns the log it wrote.
+fn logged(fields: LogFields) -> Vec<serde_json::Value> {
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, dst) = (tmp.path().join("src"), tmp.path().join("dst"));
+    write(src.join("copied.txt"), "12345");
+    write(src.join("sub/same.txt"), "123");
+    write(dst.join("sub/same.txt"), "123");
+    write(dst.join("orphan.txt"), "1234567");
+    let log = tmp.path().join("job.log");
+    let cfg = job(&[&src], &dst, purge())
+        .compare(ComparePolicy { size: SizePredicate::SkipIfDifferent, ..Default::default() })
+        .logging(LoggingPolicy {
+            log_file: Some(log.to_string_lossy().into_owned()),
+            fields,
+            ..Default::default()
+        })
+        .build()
+        .unwrap();
+
+    engine(cfg).run().unwrap();
+
+    records(&log)
+}
+
+/// As `logged`, for a job with one file that cannot be copied.
+fn logged_failure(fields: LogFields) -> Vec<serde_json::Value> {
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, dst) = (tmp.path().join("src"), tmp.path().join("dst"));
+    write(src.join("bad.txt"), "b");
+    let log = tmp.path().join("job.log");
+    let cfg = job(&[&src], &dst, CopyMode::default())
+        .logging(LoggingPolicy {
+            log_file: Some(log.to_string_lossy().into_owned()),
+            fields,
+            ..Default::default()
+        })
+        .build()
+        .unwrap();
+
+    let result = faulty(cfg, Fault::FailCopy("bad.txt")).run().unwrap();
+    assert_eq!(result.files_failed, 1);
+
+    records(&log)
+}
+
+fn records(log: &std::path::Path) -> Vec<serde_json::Value> {
+    read(log).lines().map(|line| serde_json::from_str(line).unwrap()).collect()
+}
+
+fn events(records: &[serde_json::Value]) -> Vec<&str> {
+    let mut events: Vec<&str> = records.iter().map(|r| r["event"].as_str().unwrap()).collect();
+    events.sort_unstable();
+    events
+}
+
+#[test]
+fn without_a_selection_everything_is_logged() {
+    let records = logged(LogFields::default());
+    assert_eq!(events(&records), ["copied", "purged", "skipped", "summary"]);
+    let copied = records.iter().find(|r| r["event"] == "copied").unwrap();
+    assert!(copied["source"].is_string() && copied["destination"].is_string(), "{copied}");
+    let summary = records.last().unwrap();
+    assert_eq!(summary["detail"], "copied=1 skipped=1 failed=0 purged=1 bytes=5");
+}
+
+#[test]
+fn only_the_selected_records_and_paths_are_logged() {
+    let records = logged(LogFields { copied_files: true, source_path: true, ..Default::default() });
+    assert_eq!(events(&records), ["copied"]);
+    assert!(records[0]["source"].as_str().unwrap().ends_with("copied.txt"));
+    assert!(records[0].get("destination").is_none(), "{}", records[0]);
+}
+
+#[test]
+fn the_destination_path_can_be_logged_alone() {
+    let records = logged(LogFields { copied_files: true, dest_path: true, ..Default::default() });
+    assert!(records[0]["destination"].as_str().unwrap().ends_with("copied.txt"));
+    assert!(records[0].get("source").is_none(), "{}", records[0]);
+}
+
+#[test]
+fn with_neither_path_selected_the_source_is_logged() {
+    let records = logged(LogFields { copied_files: true, ..Default::default() });
+    assert!(records[0]["source"].as_str().unwrap().ends_with("copied.txt"));
+    assert!(records[0].get("destination").is_none(), "{}", records[0]);
+}
+
+#[test]
+fn purged_files_are_logged_only_when_listed() {
+    let fields = LogFields { purged_file_list: true, dest_path: true, ..Default::default() };
+    let records = logged(fields);
+    assert_eq!(events(&records), ["purged"]);
+    // The purged file's only path is kept whichever paths were selected.
+    assert!(records[0]["source"].as_str().unwrap().ends_with("orphan.txt"));
+}
+
+#[test]
+fn failures_are_logged_only_with_an_error_log() {
+    let records = logged_failure(LogFields { error_file: true, ..Default::default() });
+    assert_eq!(events(&records), ["failed"]);
+
+    let records = logged_failure(LogFields { copied_count: true, ..Default::default() });
+    assert_eq!(events(&records), ["summary"]);
+}
+
+#[test]
+fn the_summary_holds_only_the_selected_counts() {
+    let one = |fields| {
+        let records = logged(fields);
+        assert_eq!(events(&records), ["summary"]);
+        records[0]["detail"].as_str().unwrap_or_default().to_owned()
+    };
+    let none = LogFields::default;
+    assert_eq!(one(LogFields { purged_count: true, ..none() }), "purged=1");
+    assert_eq!(one(LogFields { purged_size: true, ..none() }), "purged_bytes=7");
+    assert_eq!(one(LogFields { copied_count: true, ..none() }), "copied=1");
+    assert_eq!(one(LogFields { copied_size: true, ..none() }), "bytes=5");
+    assert_eq!(one(LogFields { source_file_count: true, ..none() }), "source_files=2");
+    assert_eq!(one(LogFields { source_size: true, ..none() }), "source_bytes=8");
+    assert_eq!(one(LogFields { source_dir_count: true, ..none() }), "source_dirs=1");
+    assert!(one(LogFields { avg_performance: true, ..none() }).starts_with("bytes_per_sec="));
+    assert_eq!(
+        one(LogFields { source_file_count: true, copied_count: true, ..none() }),
+        "source_files=2 copied=1"
+    );
+
+    let records = logged(LogFields { elapsed_time: true, ..none() });
+    assert!(records[0]["elapsed_ms"].is_u64(), "{}", records[0]);
+    assert!(records[0].get("detail").is_none(), "{}", records[0]);
 }

@@ -1,17 +1,36 @@
-//! The job's log file: one NDJSON line per file, then a summary.
+//! The job's log file: one NDJSON line per file, then a summary. When log
+//! fields are selected, the log holds only those.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::Instant;
 
 use anyhow::{Context, Result};
 use tracing::warn;
 use videscopy_domain::config::JobConfig;
-use videscopy_domain::policy::LogMode;
+use videscopy_domain::policy::{LogFields, LogMode};
 use videscopy_verify_log::log::{FileLogSink, LogRecord, LogSink};
 
 pub(crate) struct JobLog {
     pub path: PathBuf,
     sink: Mutex<FileLogSink>,
+    /// `None` when nothing was selected: everything is logged.
+    selected: Option<LogFields>,
+    opened: Instant,
+}
+
+/// The counts a summary can report.
+#[derive(Default)]
+pub(crate) struct Totals {
+    pub copied: u64,
+    pub skipped: u64,
+    pub failed: u64,
+    pub purged: u64,
+    pub bytes: u64,
+    pub purged_bytes: u64,
+    pub source_files: u64,
+    pub source_bytes: u64,
+    pub source_dirs: u64,
 }
 
 impl JobLog {
@@ -25,22 +44,76 @@ impl JobLog {
         let path = PathBuf::from(file);
         let sink = FileLogSink::open(&path, logging.mode == LogMode::Append)
             .with_context(|| format!("cannot open log file {file}"))?;
-        Ok(Some(Self { path, sink: Mutex::new(sink) }))
+        let selected = (logging.fields != LogFields::default()).then(|| logging.fields.clone());
+        Ok(Some(Self { path, sink: Mutex::new(sink), selected, opened: Instant::now() }))
     }
 
     pub(crate) fn file(&self, event: &'static str, source: &Path, destination: Option<&Path>, bytes: u64) {
+        let (mut with_source, mut with_destination) = (true, true);
+        if let Some(fields) = &self.selected {
+            let wanted = match event {
+                "copied" => fields.copied_files,
+                "purged" => fields.purged_file_list,
+                "failed" => fields.error_file,
+                _ => false,
+            };
+            if !wanted {
+                return;
+            }
+            // A record with no destination keeps its only path.
+            with_source = fields.source_path || !fields.dest_path || destination.is_none();
+            with_destination = fields.dest_path;
+        }
         let level = if event == "failed" { "ERROR" } else { "INFO" };
-        let mut record = LogRecord::new(level, event)
-            .source(source.display().to_string())
-            .bytes(bytes);
-        if let Some(destination) = destination {
+        let mut record = LogRecord::new(level, event).bytes(bytes);
+        if with_source {
+            record = record.source(source.display().to_string());
+        }
+        if with_destination && let Some(destination) = destination {
             record = record.destination(destination.display().to_string());
         }
         self.write(record);
     }
 
-    pub(crate) fn summary(&self, detail: String) {
-        self.write(LogRecord::new("INFO", "summary").detail(detail));
+    pub(crate) fn summary(&self, totals: &Totals) {
+        let record = LogRecord::new("INFO", "summary");
+        let Some(fields) = &self.selected else {
+            self.write(record.detail(format!(
+                "copied={} skipped={} failed={} purged={} bytes={}",
+                totals.copied, totals.skipped, totals.failed, totals.purged, totals.bytes,
+            )));
+            return;
+        };
+
+        let elapsed = self.opened.elapsed();
+        let per_second = (totals.bytes as f64 / elapsed.as_secs_f64().max(0.001)) as u64;
+        let detail = [
+            (fields.source_file_count, "source_files", totals.source_files),
+            (fields.source_size, "source_bytes", totals.source_bytes),
+            (fields.source_dir_count, "source_dirs", totals.source_dirs),
+            (fields.copied_count, "copied", totals.copied),
+            (fields.copied_size, "bytes", totals.bytes),
+            (fields.purged_count, "purged", totals.purged),
+            (fields.purged_size, "purged_bytes", totals.purged_bytes),
+            (fields.avg_performance, "bytes_per_sec", per_second),
+        ]
+        .into_iter()
+        .filter(|(selected, ..)| *selected)
+        .map(|(_, name, value)| format!("{name}={value}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+
+        if detail.is_empty() && !fields.elapsed_time {
+            return;
+        }
+        let mut record = record;
+        if !detail.is_empty() {
+            record = record.detail(detail);
+        }
+        if fields.elapsed_time {
+            record = record.elapsed_ms(elapsed.as_millis() as u64);
+        }
+        self.write(record);
     }
 
     fn write(&self, record: LogRecord) {

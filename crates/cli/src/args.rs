@@ -432,8 +432,9 @@ pub struct Cli {
     #[arg(long = "no-log", conflicts_with_all = ["log_overwrite", "log_file"])]
     pub no_log: bool,
 
-    /// /UE — write errors to a separate error log file alongside the main log.
-    #[arg(long = "error-log", requires = "log_file")]
+    /// /UE — log failed files. Like the other log field options below, it
+    /// narrows the log to what is selected.
+    #[arg(long = "error-log")]
     pub error_log: bool,
 
     // Log field selection flags (F-LOG-07) ─────────────────────────────────

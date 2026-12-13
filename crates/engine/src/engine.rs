@@ -24,7 +24,7 @@ use videscopy_verify_log::verify::{verify_files, VerifyItem, VerifyResult};
 use crate::compare::should_copy;
 use crate::filter::{should_include_dir, should_include_file};
 use crate::paths::{LinkCheck, ensure_no_overlap, path_key, renamed_destination};
-use crate::joblog::JobLog;
+use crate::joblog::{JobLog, Totals};
 use crate::lock::DestinationLock;
 use crate::progress::{CopyOutcome, JobProgress};
 use crate::purge::{PurgeOutcome, purge_orphans};
@@ -328,6 +328,8 @@ impl CopyEngine {
             // Failures behind a destination link. Purge never enters a link, so
             // unlike other failures these do not make it unsafe.
             let mut behind_links = 0u64;
+            // What the sources hold, for the log summary.
+            let mut seen = Totals::default();
 
             for entry in &walk_rx {
                 if !control_for_router.checkpoint() {
@@ -355,6 +357,7 @@ impl CopyEngine {
                         }
                         continue;
                     }
+                    seen.source_dirs += 1;
                     if !config_for_router.dry_run
                         && let Err(e) = std::fs::create_dir_all(&dst)
                     {
@@ -374,6 +377,8 @@ impl CopyEngine {
                 progress_for_router
                     .files_found
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                seen.source_files += 1;
+                seen.source_bytes += entry.size;
 
                 if config_for_router.copy_mode.dirs_only {
                     continue;
@@ -477,7 +482,7 @@ impl CopyEngine {
                 }
             }
             drop(work_tx_clone);
-            (protected, behind_links)
+            (protected, behind_links, seen)
         });
 
         drop(work_tx);
@@ -662,7 +667,7 @@ impl CopyEngine {
         if need_purge {
             // A partial expected set would mark good files as orphans.
             match &routed {
-                Ok((protected, behind_links))
+                Ok((protected, behind_links, _))
                     if walk_complete
                         && progress.files_failed.load(Ordering::Relaxed) == *behind_links
                         && !self.control.is_cancelled() =>
@@ -759,14 +764,16 @@ impl CopyEngine {
         };
 
         if let Some(log) = &log {
-            log.summary(format!(
-                "copied={} skipped={} failed={} purged={} bytes={}",
-                result.files_copied,
-                result.files_skipped,
-                result.files_failed,
-                result.files_purged,
-                result.bytes_copied,
-            ));
+            let seen = routed.map(|(_, _, seen)| seen).unwrap_or_default();
+            log.summary(&Totals {
+                copied: result.files_copied,
+                skipped: result.files_skipped,
+                failed: result.files_failed,
+                purged: result.files_purged,
+                bytes: result.bytes_copied,
+                purged_bytes: purged.bytes,
+                ..seen
+            });
         }
 
         info!(
