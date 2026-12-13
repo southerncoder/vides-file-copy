@@ -237,7 +237,17 @@ fn cli() -> Result<()> {
     let app = App::from_arg_matches(&matches)?;
 
     // Every typed option is reported before anything runs.
-    let lines = legacy.unwrap_or_else(|| modern_lines(&matches, effective_args));
+    let mut lines = legacy.unwrap_or_else(|| modern_lines(&matches, effective_args));
+    let priority = match &app.command {
+        Command::Copy { opts } => Some(&opts.priority),
+        Command::Profile {
+            action: ProfileAction::Save { opts, .. },
+        } => Some(&opts.priority),
+        Command::Profile { .. } => None,
+    };
+    if let Some(Err(why)) = priority.map(videscopy_fs_adapter::priority::probe_priority) {
+        report::refuse_priority(&mut lines, why);
+    }
     let quiet = match &app.command {
         Command::Copy { opts } => opts.quiet,
         Command::Profile {

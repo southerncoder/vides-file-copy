@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 videscopy-domain = { path = "../domain" }
+videscopy-fs-adapter = { path = "../fs-adapter" }
 videscopy-engine = { path = "../engine" }
 videscopy-verify-log = { path = "../verify-log" }
 clap = { workspace = true }

@@ -317,3 +317,58 @@ fn a_profile_with_an_attribute_filter_is_refused() {
     assert!(!job.copied());
     assert!(orphan.exists());
 }
+
+#[test]
+fn a_priority_that_can_be_set_is_ok() {
+    let job = Job::new();
+    let output = job.legacy(&["/PP", "below-normal"]);
+    assert!(output.status.success());
+    assert_eq!(option_lines(&output), ["ok      /PP (--priority)"]);
+}
+
+/// Unprivileged Unix refuses to raise priority; root is not refused.
+#[cfg(unix)]
+#[test]
+fn a_refused_priority_is_a_warning_and_the_job_succeeds() {
+    use std::os::unix::fs::MetadataExt;
+    if fs::metadata("/proc/self").is_ok_and(|m| m.uid() == 0) {
+        return;
+    }
+    const WHY: &str = "not permitted; priority not changed";
+    let engine_repeats = |output: &Output| {
+        [&output.stdout, &output.stderr]
+            .iter()
+            .any(|stream| String::from_utf8_lossy(stream).contains("Operation not permitted")
+                || String::from_utf8_lossy(stream).contains("Permission denied"))
+    };
+
+    let job = Job::new();
+    let output = job.legacy(&["/PP", "high"]);
+    assert!(output.status.success());
+    assert!(job.copied());
+    assert_eq!(
+        option_lines(&output),
+        [format!("warning /PP (--priority): {WHY}")]
+    );
+    assert!(!engine_repeats(&output), "reported twice");
+
+    let job = Job::new();
+    let output = job.modern(&["--quiet", "--dry-run", "--priority=high"]);
+    assert!(output.status.success());
+    assert_eq!(option_lines(&output), [format!("warning --priority: {WHY}")]);
+
+    // A profile has no option line at run time, so the engine says it.
+    let profiles = tempfile::tempdir().unwrap();
+    let src = job.src.path().to_str().unwrap();
+    let dst = job.dst.path().to_str().unwrap();
+    let saved = with_profiles(
+        &profiles,
+        &["profile", "save", "one", src, "-d", dst, "--priority", "high"],
+    );
+    assert!(saved.status.success());
+    assert_eq!(option_lines(&saved), [format!("warning --priority: {WHY}")]);
+    let ran = with_profiles(&profiles, &["profile", "run", "one"]);
+    assert!(ran.status.success());
+    assert!(job.copied());
+    assert!(engine_repeats(&ran));
+}

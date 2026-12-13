@@ -221,6 +221,18 @@ pub fn legacy_lines(typed: &[compat::Typed], windows: bool) -> Vec<(Status, Stri
     lines
 }
 
+/// Turns the `ok` line of `--priority`, typed either way, into a warning.
+pub fn refuse_priority(lines: &mut [(Status, String)], why: &'static str) {
+    for (status, line) in lines {
+        let priority = line.ends_with(" --priority") || line.ends_with("(--priority)");
+        if *status == Status::Ok && priority {
+            let typed = line.trim_start_matches("ok").trim_start().to_owned();
+            *status = Status::Warning(why);
+            *line = format_line(status, &typed, None);
+        }
+    }
+}
+
 /// Prints to stderr; returns true if any line is an error.
 pub fn print(lines: &[(Status, String)], quiet: bool) -> bool {
     for (status, line) in lines {
@@ -350,6 +362,26 @@ mod tests {
         for windows in [true, false] {
             assert_eq!(legacy_lines(&flags, windows).len(), flags.len());
         }
+    }
+
+    #[test]
+    fn a_refused_priority_turns_its_line_into_a_warning() {
+        let mut lines = vec![
+            (Status::Ok, "ok      /PP (--priority)".to_owned()),
+            (Status::Ok, "ok      --priority".to_owned()),
+            (Status::Ok, "ok      --purge".to_owned()),
+        ];
+        refuse_priority(&mut lines, "why");
+        let text: Vec<&str> = lines.iter().map(|(_, line)| line.as_str()).collect();
+        assert_eq!(
+            text,
+            [
+                "warning /PP (--priority): why",
+                "warning --priority: why",
+                "ok      --purge",
+            ]
+        );
+        assert_eq!(lines[0].0, Status::Warning("why"));
     }
 
     #[test]

@@ -81,8 +81,8 @@ impl CopyEngine {
         }
     }
 
-    /// Do not log the settings `run` ignores, for a caller that has already
-    /// reported them. Settings it refuses still stop the job.
+    /// Do not log the settings `run` ignores, or a refused priority, for a
+    /// caller that has already reported them. Settings it refuses still stop the job.
     pub fn without_ignored_setting_warnings(mut self) -> Self {
         self.warn_ignored_settings = false;
         self
@@ -166,14 +166,19 @@ impl CopyEngine {
 
         let log = JobLog::open(config)?.map(Arc::new);
 
-        // /PP — set here so the job's threads inherit it and hooks do not.
+        // /PP — set here so the job's threads inherit it and the pre-copy hook
+        // does not. Unix may refuse to raise it again without privileges, and
+        // the post-copy hook then inherits a lowered niceness.
         let priority = &config.concurrency.process_priority;
         let restore = (!config.dry_run && *priority != ProcessPriority::Normal)
             .then(PriorityRestore::new);
         if restore.is_some()
             && let Err(e) = set_process_priority(priority)
         {
-            warn!("priority not changed: {e}");
+            // A caller that reported the settings has already said this.
+            if self.warn_ignored_settings {
+                warn!("{e}");
+            }
         }
 
         // /PRP — preprocess: walk sources first to compute accurate totals.

@@ -4827,6 +4827,7 @@ dependencies = [
  "tracing-subscriber",
  "videscopy-domain",
  "videscopy-engine",
+ "videscopy-fs-adapter",
  "videscopy-verify-log",
 ]
 
