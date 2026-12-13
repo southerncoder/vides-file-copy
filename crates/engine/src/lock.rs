@@ -16,6 +16,10 @@ impl DestinationLock {
         fs::create_dir_all(destination)
             .with_context(|| format!("cannot create {}", destination.display()))?;
         let path = destination.join(LOCK_FILE);
+        // Opening a link would create or lock a file somewhere else.
+        if path.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) {
+            bail!("{} is a link; remove it and try again", path.display());
+        }
         loop {
             let file = OpenOptions::new()
                 .create(true)

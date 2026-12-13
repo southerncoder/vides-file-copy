@@ -22,7 +22,7 @@ use videcopy_verify_log::verify::{verify_files, VerifyItem, VerifyResult};
 
 use crate::compare::should_copy;
 use crate::filter::{should_include_dir, should_include_file};
-use crate::paths::{behind_link, ensure_no_overlap, path_key, renamed_destination};
+use crate::paths::{LinkCheck, ensure_no_overlap, path_key, renamed_destination};
 use crate::joblog::JobLog;
 use crate::lock::DestinationLock;
 use crate::progress::{CopyOutcome, JobProgress};
@@ -288,6 +288,7 @@ impl CopyEngine {
             // held until the walk ends. Superseded sources are left untouched.
             let defer = may_collide && collision == CollisionPolicy::Overwrite;
             let mut deferred: Vec<Option<WorkItem>> = Vec::new();
+            let mut links = LinkCheck::new(&config_for_router.destination);
 
             for entry in &walk_rx {
                 if !control_for_router.checkpoint() {
@@ -307,7 +308,7 @@ impl CopyEngine {
                         continue;
                     }
                     if !config_for_router.dry_run
-                        && !behind_link(&config_for_router.destination, &dst)
+                        && !links.behind(&dst)
                         && let Err(e) = std::fs::create_dir_all(&dst)
                     {
                         warn!(path = %dst.display(), error = %e, "failed to create directory");
@@ -343,7 +344,7 @@ impl CopyEngine {
                     continue;
                 }
 
-                if behind_link(&config_for_router.destination, &dst) {
+                if links.behind(&dst) {
                     error!(src = %entry.path.display(), dst = %dst.display(),
                            "a destination folder is a link; not writing through it");
                     progress_for_router.files_failed.fetch_add(1, Ordering::Relaxed);

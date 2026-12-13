@@ -147,3 +147,16 @@ fn a_named_pipe_is_reported_not_read() {
     assert_eq!(result.files_failed, 1);
     assert_eq!(read(l.dst.join("keep.txt")), "keep");
 }
+
+#[test]
+fn the_lock_file_is_not_created_through_a_link() {
+    let l = layout();
+    let lock = l.dst.join(videcopy_fs_adapter::walk::LOCK_FILE);
+    symlink(l.decoy.join("made"), &lock).unwrap();
+    let before = snapshot(&l.decoy);
+
+    let result = engine(plain(&l, CopyMode::default())).run();
+
+    assert!(result.is_err());
+    assert_eq!(snapshot(&l.decoy), before);
+}

@@ -21,6 +21,7 @@ mod purge;
 pub mod work;
 
 pub use engine::{CopyEngine, EngineResult, copy_options, substitute_hook_tokens};
+pub use paths::behind_link;
 pub use progress::{ActiveItem, CompletedItem, CopyOutcome, JobProgress, WorkerProgress};
 pub use work::WorkItem;
 

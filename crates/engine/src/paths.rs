@@ -55,7 +55,7 @@ pub(crate) fn ensure_no_overlap(config: &JobConfig) -> Result<()> {
 
 /// Whether a folder between `root` and `path` is a link, so that writing `path`
 /// would land somewhere else. `root` itself may be a link.
-pub(crate) fn behind_link(root: &Path, path: &Path) -> bool {
+pub fn behind_link(root: &Path, path: &Path) -> bool {
     let Ok(relative) = path.strip_prefix(root) else { return false };
     let mut current = root.to_path_buf();
     let mut parts = relative.components().peekable();
@@ -70,6 +70,35 @@ pub(crate) fn behind_link(root: &Path, path: &Path) -> bool {
         }
     }
     false
+}
+
+/// [`behind_link`] that asks about each folder once per job.
+pub(crate) struct LinkCheck {
+    root: PathBuf,
+    folders: HashMap<PathBuf, bool>,
+}
+
+impl LinkCheck {
+    pub(crate) fn new(root: &Path) -> Self {
+        Self { root: root.to_path_buf(), folders: HashMap::new() }
+    }
+
+    pub(crate) fn behind(&mut self, path: &Path) -> bool {
+        path.parent().is_some_and(|parent| self.linked(parent))
+    }
+
+    fn linked(&mut self, folder: &Path) -> bool {
+        if folder == self.root || !folder.starts_with(&self.root) {
+            return false;
+        }
+        if let Some(&known) = self.folders.get(folder) {
+            return known;
+        }
+        let linked = self.behind(folder)
+            || folder.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink());
+        self.folders.insert(folder.to_path_buf(), linked);
+        linked
+    }
 }
 
 fn same_content(a: &Path, b: &Path) -> bool {
@@ -129,6 +158,23 @@ mod tests {
     #[test]
     fn names_differing_only_in_case_share_a_key() {
         assert_eq!(path_key(Path::new("A/File.TXT")), path_key(Path::new("a/file.txt")));
+    }
+
+    /// One lookup per folder, not per file: each is a round trip on a share.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_is_looked_up_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sub = tmp.path().join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        let mut links = super::LinkCheck::new(tmp.path());
+
+        assert!(!links.behind(&sub.join("a")));
+        std::fs::remove_dir(&sub).unwrap();
+        std::os::unix::fs::symlink("/", &sub).unwrap();
+
+        assert!(!links.behind(&sub.join("b")));
+        assert!(super::behind_link(tmp.path(), &sub.join("b")));
     }
 
     #[cfg(target_os = "macos")]

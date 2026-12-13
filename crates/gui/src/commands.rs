@@ -352,6 +352,9 @@ pub(crate) fn retry_item_inner(seq: u64, state: &JobState) -> Result<(), String>
     else {
         return Err("that row is not a failed file".into());
     };
+    if videcopy_engine::behind_link(&config.destination, dst.as_ref()) {
+        return Err("a destination folder is a link; not writing through it".into());
+    }
     let adapter = LocalAdapter::new(Arc::clone(&config));
     adapter
         .copy_file(src.as_ref(), dst.as_ref(), &copy_options(&config))
@@ -650,6 +653,43 @@ mod tests {
         assert!(retry_item_inner(2, &state).is_err(), "unknown row");
         retry_item_inner(1, &state).unwrap();
         assert_eq!(std::fs::read_to_string(dst).unwrap(), "a");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn retry_does_not_write_through_a_destination_folder_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, decoy, out) =
+            (tmp.path().join("a.txt"), tmp.path().join("decoy"), tmp.path().join("out"));
+        std::fs::write(&src, "a").unwrap();
+        std::fs::create_dir_all(&decoy).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        std::os::unix::fs::symlink(&decoy, out.join("sub")).unwrap();
+        let config = videcopy_domain::config::JobConfigBuilder::new()
+            .source(tmp.path())
+            .destination(&out)
+            .build()
+            .unwrap();
+        let progress = videcopy_engine::JobProgress::new();
+        progress.push_completed(
+            "a.txt".into(),
+            1,
+            videcopy_engine::CopyOutcome::Failed,
+            Some(src.to_string_lossy().into_owned()),
+            Some(out.join("sub/a.txt").to_string_lossy().into_owned()),
+        );
+        let state = JobState::default();
+        *state.0.lock().unwrap() = Some(JobHandle {
+            progress,
+            finished: Arc::default(),
+            error: Arc::default(),
+            control: Arc::default(),
+            thread: None,
+            config: config.into_arc(),
+        });
+
+        assert!(retry_item_inner(1, &state).is_err());
+        assert!(!decoy.join("a.txt").exists());
     }
 
     #[test]
