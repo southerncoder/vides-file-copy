@@ -238,24 +238,25 @@ fn cli() -> Result<()> {
 
     // Every typed option is reported before anything runs.
     let mut lines = legacy.unwrap_or_else(|| modern_lines(&matches, effective_args));
-    let priority = match &app.command {
-        Command::Copy { opts } => Some(&opts.priority),
+    // The options typed for this command; `profile run` takes none.
+    let options = match &app.command {
+        Command::Copy { opts } => Some(opts),
         Command::Profile {
             action: ProfileAction::Save { opts, .. },
-        } => Some(&opts.priority),
+        } => Some(opts),
         Command::Profile { .. } => None,
     };
-    if let Some(Err(why)) = priority.map(videscopy_fs_adapter::priority::probe_priority) {
-        report::refuse_priority(&mut lines, why);
+    if let Some(opts) = options {
+        if let Err(why) = videscopy_fs_adapter::priority::probe_priority(&opts.priority) {
+            report::downgrade(&mut lines, "--priority", why);
+        }
+        if !(opts.copy_if_ts_same || opts.copy_if_ts_diff || opts.copy_if_src_newer) {
+            for long in ["--check-created", "--check-last-access"] {
+                report::downgrade(&mut lines, long, "has no effect without /TSS, /TSD or /TSU");
+            }
+        }
     }
-    let quiet = match &app.command {
-        Command::Copy { opts } => opts.quiet,
-        Command::Profile {
-            action: ProfileAction::Save { opts, .. },
-        } => opts.quiet,
-        Command::Profile { .. } => false,
-    };
-    if report::print(&lines, quiet) {
+    if report::print(&lines, options.is_some_and(|opts| opts.quiet)) {
         std::process::exit(1);
     }
 

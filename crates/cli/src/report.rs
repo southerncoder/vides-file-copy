@@ -222,11 +222,12 @@ pub fn legacy_lines(typed: &[compat::Typed], windows: bool) -> Vec<(Status, Stri
     lines
 }
 
-/// Turns the `ok` line of `--priority`, typed either way, into a warning.
-pub fn refuse_priority(lines: &mut [(Status, String)], why: &'static str) {
+/// Turns the `ok` line of the option `long`, typed either way, into a warning.
+/// For what only the whole command line can tell.
+pub fn downgrade(lines: &mut [(Status, String)], long: &str, why: &'static str) {
     for (status, line) in lines {
-        let priority = line.ends_with(" --priority") || line.ends_with("(--priority)");
-        if *status == Status::Ok && priority {
+        let named = line.ends_with(&format!(" {long}")) || line.ends_with(&format!("({long})"));
+        if *status == Status::Ok && named {
             let typed = line.trim_start_matches("ok").trim_start().to_owned();
             *status = Status::Warning(why);
             *line = format_line(status, &typed, None);
@@ -365,13 +366,13 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_priority_turns_its_line_into_a_warning() {
+    fn a_downgraded_option_turns_its_line_into_a_warning() {
         let mut lines = vec![
             (Status::Ok, "ok      /PP (--priority)".to_owned()),
             (Status::Ok, "ok      --priority".to_owned()),
             (Status::Ok, "ok      --purge".to_owned()),
         ];
-        refuse_priority(&mut lines, "why");
+        downgrade(&mut lines, "--priority", "why");
         let text: Vec<&str> = lines.iter().map(|(_, line)| line.as_str()).collect();
         assert_eq!(
             text,

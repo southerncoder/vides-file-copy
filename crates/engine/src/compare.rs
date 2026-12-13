@@ -144,10 +144,10 @@ fn timestamps_match(
     if fields.creation || fields.last_access {
         let src = std::fs::symlink_metadata(&src.path)?;
         if fields.creation {
-            times.push((seconds(src.created()?), seconds(dst.created()?)));
+            times.push((recorded(src.created())?, recorded(dst.created())?));
         }
         if fields.last_access {
-            times.push((seconds(src.accessed()?), seconds(dst.accessed()?)));
+            times.push((recorded(src.accessed())?, recorded(dst.accessed())?));
         }
     }
     // Also the fallback for a policy that selects nothing.
@@ -165,6 +165,15 @@ fn timestamps_match(
         // CHM: "Copy if it is earlier than source." (i.e., src is newer)
         TimestampPredicate::SourceNewer => times.iter().any(|t| !same(t) && t.0 > t.1),
     })
+}
+
+/// A creation or last-access time. A file system that keeps none reports one at
+/// or before the Unix epoch (Windows gives 1601), which must not compare equal.
+fn recorded(time: io::Result<SystemTime>) -> io::Result<i64> {
+    match seconds(time?) {
+        0 => Err(io::Error::new(io::ErrorKind::Unsupported, "no time recorded")),
+        secs => Ok(secs),
+    }
 }
 
 /// Seconds since the Unix epoch, as the walk records them.
@@ -564,6 +573,20 @@ mod time_field_tests {
                 let compare = policy(predicate.clone(), &[field]);
                 assert!(should_copy(&gone, &dst, &compare), "{predicate:?} {field}");
             }
+        }
+    }
+
+    /// A file system that records no such time reports one long past.
+    #[test]
+    fn an_unrecorded_last_access_time_means_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = entry(file(dir.path(), "src", 0, T), T);
+        let dst = file(dir.path(), "dst", 0, T);
+        for predicate in [TimestampPredicate::SkipIfDifferent, TimestampPredicate::SourceNewer] {
+            let warned = AtomicBool::new(false);
+            let compare = policy(predicate.clone(), &["access", "write"]);
+            assert!(super::should_copy(&from, &dst, &compare, &warned), "{predicate:?}");
+            assert!(warned.load(Ordering::Relaxed), "{predicate:?}");
         }
     }
 

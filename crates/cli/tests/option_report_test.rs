@@ -372,3 +372,46 @@ fn a_refused_priority_is_a_warning_and_the_job_succeeds() {
     assert!(job.copied());
     assert!(engine_repeats(&ran));
 }
+
+#[test]
+fn a_time_field_without_a_time_comparison_warns() {
+    const WHY: &str = "has no effect without /TSS, /TSD or /TSU";
+
+    let job = Job::new();
+    let output = job.legacy(&["/CCD", "/CLA"]);
+    assert!(output.status.success());
+    assert_eq!(
+        option_lines(&output),
+        [
+            format!("warning /CCD (--check-created): {WHY}"),
+            format!("warning /CLA (--check-last-access): {WHY}"),
+        ]
+    );
+
+    let output = job.modern(&["--check-created", "--check-last-access", "--quiet"]);
+    assert!(output.status.success());
+    assert_eq!(
+        option_lines(&output),
+        [
+            format!("warning --check-created: {WHY}"),
+            format!("warning --check-last-access: {WHY}"),
+        ]
+    );
+}
+
+#[test]
+fn a_time_field_with_a_time_comparison_is_ok() {
+    let job = Job::new();
+    for predicate in ["/TSS", "/TSD", "/TSU"] {
+        let output = job.legacy(&["/CCD", "/CLA", predicate]);
+        assert!(output.status.success(), "{predicate}");
+        assert_eq!(
+            option_lines(&output)[..2],
+            [
+                "ok      /CCD (--check-created)",
+                "ok      /CLA (--check-last-access)",
+            ],
+            "{predicate}"
+        );
+    }
+}
