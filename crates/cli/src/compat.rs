@@ -38,10 +38,37 @@ pub struct Translated {
     pub typed: Vec<Typed>,
 }
 
-/// Flags with no modern counterpart: `/CNF` (ignored), `/EA` (FTP account,
-/// takes a value), `/L` (written before `/SD`, which does the work) and `/QA`
+/// Flags with no modern counterpart: `/CNF` (ignored), `/L` (written before `/SD`, which does the work) and `/QA`
 /// (append to the log, which is the default).
-const UNTRANSLATED: &[&str] = &["/CNF", "/EA", "/L", "/QA"];
+const UNTRANSLATED: &[&str] = &["/CNF", "/L", "/QA"];
+
+const ATTRIBUTE: &str = "setting or clearing this attribute is not supported";
+const FOLDERS: &str =
+    "filtering folders by this attribute is not supported; the wrong folders would be copied";
+
+/// Flags of the original tool that were never built:
+/// `(legacy_flag, takes_a_value, why)`.
+const REFUSED: &[(&str, bool, &str)] = &[
+    ("/+C", false, ATTRIBUTE),
+    ("/+I", false, ATTRIBUTE),
+    ("/+O", false, ATTRIBUTE),
+    ("/-C", false, ATTRIBUTE),
+    ("/-I", false, ATTRIBUTE),
+    ("/-O", false, ATTRIBUTE),
+    ("/IDC", false, FOLDERS),
+    ("/IDI", false, FOLDERS),
+    ("/IDE", false, FOLDERS),
+    ("/IDT", false, FOLDERS),
+    ("/IDO", false, FOLDERS),
+    ("/EDC", false, FOLDERS),
+    ("/EDI", false, FOLDERS),
+    ("/EDE", false, FOLDERS),
+    ("/EDT", false, FOLDERS),
+    ("/EDO", false, FOLDERS),
+    ("/EA", true, "FTP is not supported"),
+    ("/EP", true, "FTP is not supported"),
+    ("/PF", true, "profile files are no longer supported; use `profile run <name>`"),
+];
 
 /// Recognized first-level subcommands — anything NOT in this list triggers
 /// legacy-mode detection.
@@ -194,6 +221,7 @@ fn is_flag(command: &clap::Command, token: &OsString) -> bool {
             .iter()
             .copied()
             .chain(VALUE_FLAGS.iter().chain(BOOL_FLAGS).map(|&(legacy, _)| legacy))
+            .chain(REFUSED.iter().map(|&(legacy, _, _)| legacy))
             .any(|legacy| token.eq_ignore_ascii_case(legacy))
 }
 
@@ -258,9 +286,14 @@ pub fn translate(args: &[OsString]) -> Result<Translated, String> {
         } else if let Some(modern) = lookup(BOOL_FLAGS, &token) {
             long = Some(modern);
             out.push(OsString::from(modern));
-        } else if token.eq_ignore_ascii_case("/EA") {
-            rest.next_if(is_value);
-            problem = Some(Status::Error("FTP is not supported"));
+        } else if let Some(&(_, takes_value, why)) = REFUSED
+            .iter()
+            .find(|(legacy, _, _)| token.eq_ignore_ascii_case(legacy))
+        {
+            if takes_value {
+                rest.next_if(is_value);
+            }
+            problem = Some(Status::Error(why));
         } else if token.eq_ignore_ascii_case("/CNF") {
             problem = Some(Status::Warning("no longer supported, ignored"));
         } else if token.eq_ignore_ascii_case("/QA") || token.eq_ignore_ascii_case("/L") {

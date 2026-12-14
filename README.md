@@ -130,6 +130,8 @@ error   /EA: FTP is not supported
 
 `/NE` copies only missing files, so comparison options given with it warn that they have no effect. On Windows, `/CSA` with none of `/CSD`, `/CSG`, `/CSO` or `/CSS` is an error. A switch may be repeated.
 
+Some original flags were never built and are errors that say why: `/+C` `/+I` `/+O` `/-C` `/-I` `/-O` (set or clear attributes), `/IDC` `/IDI` `/IDE` `/IDT` `/IDO` and `/EDC` `/EDI` `/EDE` `/EDT` `/EDO` (folders by attribute), `/PF` (use `profile run <name>`), and `/EA` `/EP` (FTP).
+
 `--quiet` hides the `ok` lines only. An unknown flag is an error. `profile run` takes no copy options; its one option, `--allow-hooks`, prints an `ok` line. It still refuses a saved setting this system cannot apply.
 
 These give a **warning**:

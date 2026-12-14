@@ -576,3 +576,45 @@ fn security_copy_with_nothing_selected_is_an_error_line() {
         ["error   /CSA (--copy-security): needs /CSD, /CSG, /CSO or /CSS"]
     );
 }
+
+#[test]
+fn original_flags_that_were_never_built_say_why() {
+    let job = Job::new();
+    let output = job.legacy(&[
+        "/+C", "/+I", "/+O", "/-C", "/-I", "/-O", "/IDC", "/IDI", "/IDE", "/IDT", "/IDO", "/EDC",
+        "/EDI", "/EDE", "/EDT", "/EDO",
+    ]);
+    assert!(!output.status.success());
+    assert!(!job.copied());
+
+    let mut expected = Vec::new();
+    for flag in ["/+C", "/+I", "/+O", "/-C", "/-I", "/-O"] {
+        expected.push(format!(
+            "error   {flag}: setting or clearing this attribute is not supported"
+        ));
+    }
+    for flag in ["/IDC", "/IDI", "/IDE", "/IDT", "/IDO", "/EDC", "/EDI", "/EDE", "/EDT", "/EDO"] {
+        expected.push(format!(
+            "error   {flag}: filtering folders by this attribute is not supported; \
+             the wrong folders would be copied"
+        ));
+    }
+    assert_eq!(option_lines(&output), expected);
+}
+
+#[test]
+fn a_refused_flag_takes_its_value_without_printing_it() {
+    let job = Job::new();
+    let output = job.legacy(&["/PF", "old.rcx", "/ep", "hunter2"]);
+    assert!(!output.status.success());
+    assert!(!job.copied());
+    assert_eq!(
+        option_lines(&output),
+        [
+            "error   /PF: profile files are no longer supported; use `profile run <name>`",
+            "error   /ep: FTP is not supported",
+        ]
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("hunter2") && !stderr.contains("old.rcx"), "{stderr}");
+}
