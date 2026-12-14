@@ -200,12 +200,7 @@ fn walk_recursive(
 
         let modified_secs = meta
             .modified()
-            .ok()
-            .and_then(|t| {
-                t.duration_since(std::time::SystemTime::UNIX_EPOCH).ok()
-            })
-            .map(|d| d.as_secs() as i64)
-            .unwrap_or(0);
+            .map_or(0, crate::walk::unix_secs);
 
         let walk_entry = WalkEntry {
             path: path.clone(),
@@ -286,53 +281,19 @@ pub(crate) fn apply_attribute_mutation(dst: &Path, mutation: &AttributeMutation)
             mode
         };
         if wanted != mode {
-            fs::set_permissions(dst, fs::Permissions::from_mode(wanted))?;
+            let result = fs::set_permissions(dst, fs::Permissions::from_mode(wanted));
+            crate::copy::allow_no_permissions(dst, result)?;
         }
         Ok(())
     }
 }
 
-/// Copy file timestamps from src to dst.
-/// On Windows this is fully supported; on POSIX, only mtime is reliably settable.
+/// Gives `dst` the last-write and last-access times in `source`, read before the
+/// copy. A creation time cannot be set here.
 #[cfg(not(windows))]
-pub(crate) fn copy_timestamps(src: &Path, dst: &Path) -> io::Result<()> {
-    #[cfg(windows)]
-    {
-        // Use std FileTimes — set modified time only for now.
-        // Full CREATION time copy requires winapi; flagged as partial in F-META-01.
-        let src_meta = fs::metadata(src)?;
-        let modified = src_meta.modified()?;
-        // std::fs::FileTimes is stabilized in Rust 1.75+
-        let times = fs::FileTimes::new().set_modified(modified);
-        let dst_file = fs::OpenOptions::new().write(true).open(dst)?;
-        dst_file.set_times(times)?;
-    }
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        // Set atime + mtime via utime.
-        let src_meta = fs::metadata(src)?;
-        let atime = src_meta.atime();
-        let mtime = src_meta.mtime();
-        // libc::utimes is available but requires unsafe; use std::fs::FileTimes.
-        let modified = src_meta.modified()?;
-        let accessed = src_meta.accessed()?;
-        let times = fs::FileTimes::new()
-            .set_modified(modified)
-            .set_accessed(accessed);
-        let dst_file = fs::OpenOptions::new().write(true).open(dst)?;
-        dst_file.set_times(times)?;
-        let _ = (atime, mtime); // suppress unused warning
-    }
-
-    #[cfg(not(any(windows, unix)))]
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "timestamp copy not supported on this platform",
-        ));
-    }
-
-    Ok(())
+pub(crate) fn copy_timestamps(source: &fs::Metadata, dst: &Path) -> io::Result<()> {
+    let times = fs::FileTimes::new()
+        .set_modified(source.modified()?)
+        .set_accessed(source.accessed()?);
+    fs::OpenOptions::new().write(true).open(dst)?.set_times(times)
 }

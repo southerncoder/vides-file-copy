@@ -6,12 +6,12 @@ use std::ffi::c_void;
 use std::fs;
 use std::io;
 use std::os::windows::ffi::OsStrExt;
-use std::os::windows::fs::MetadataExt;
+use std::os::windows::fs::{FileTimesExt, MetadataExt};
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::time::SystemTime;
 
-use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Foundation::{ERROR_REQUEST_ABORTED, HANDLE};
 use windows::Win32::Storage::FileSystem::{
     COPY_FILE_FAIL_IF_EXISTS, COPY_FILE_NO_BUFFERING, COPYPROGRESSROUTINE_PROGRESS, CopyFileExW,
     FILE_ATTRIBUTE_NORMAL, FILE_FLAGS_AND_ATTRIBUTES, LPPROGRESS_ROUTINE_CALLBACK_REASON,
@@ -86,6 +86,8 @@ pub(crate) fn write_temp(
 ) -> Result<u64, FsError> {
     let from = wide(src).map_err(|e| FsError::io(src.display(), e))?;
     let to = wide(temp).map_err(|e| FsError::io(dst.display(), e))?;
+    // Read first: the copy can move the source's last-access time.
+    let source = fs::metadata(src).map_err(|e| FsError::io(src.display(), e))?;
     let mut flags = COPY_FILE_FAIL_IF_EXISTS;
     if options.no_cache {
         flags |= COPY_FILE_NO_BUFFERING;
@@ -103,11 +105,14 @@ pub(crate) fn write_temp(
         )
     };
     if let Err(e) = copied {
-        if options.control.as_deref().is_some_and(|c| c.is_cancelled()) {
-            return Err(FsError::Cancelled);
-        }
         // Recover the Win32 code from the HRESULT, for retries and fatal codes.
         let code = e.code().0 & 0xFFFF;
+        // Only that code is the cancel; a copy can also fail while it happens.
+        if code == ERROR_REQUEST_ABORTED.0 as i32
+            && options.control.as_deref().is_some_and(|c| c.is_cancelled())
+        {
+            return Err(FsError::Cancelled);
+        }
         return Err(FsError::io(src.display(), io::Error::from_raw_os_error(code)));
     }
 
@@ -120,9 +125,17 @@ pub(crate) fn write_temp(
         Some(seconds) => Some(crate::copy::unix_time(seconds)),
         None => (!options.copy_timestamps).then(SystemTime::now),
     };
+    let mut times = fs::FileTimes::new();
     if let Some(modified) = modified {
-        file.set_modified(modified).map_err(failed)?;
+        times = times.set_modified(modified);
     }
+    // The copy keeps only the last write time by itself.
+    if options.copy_timestamps {
+        times = times
+            .set_accessed(source.accessed().map_err(failed)?)
+            .set_created(source.created().map_err(failed)?);
+    }
+    file.set_times(times).map_err(failed)?;
     file.sync_all().map_err(failed)?;
     let bytes = file.metadata().map_err(failed)?.len();
     drop(file);

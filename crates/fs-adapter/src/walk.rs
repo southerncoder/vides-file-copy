@@ -1,4 +1,13 @@
 use std::path::PathBuf;
+use std::time::SystemTime;
+
+/// Whole seconds since the Unix epoch, negative before it.
+pub fn unix_secs(time: SystemTime) -> i64 {
+    match time.duration_since(SystemTime::UNIX_EPOCH) {
+        Ok(after) => after.as_secs() as i64,
+        Err(before) => -(before.duration().as_secs() as i64),
+    }
+}
 
 /// A single entry produced by the directory walker (file or directory).
 #[derive(Debug, Clone)]

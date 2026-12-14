@@ -106,9 +106,9 @@ Run `videscopy copy --help` for every option. The exit code is non-zero when a j
 - `/SC` sets how many found files may wait to be copied.
 - `/SZ` copies one file at a time, whatever `/TD` says.
 - `/PP` sets the process priority (`idle`, `below-normal`, `normal`, `above-normal`, `high`, `realtime`, or `0` to `5`). Raising it usually needs privileges. A refused priority gives a warning and the job runs anyway; on Windows, `realtime` without administrator rights runs at `high`.
-- Copies keep the source's timestamps only with `/CT`.
-- `/CCD`, `/CLA` and `/CLW` only change what `/TSS`, `/TSD` or `/TSU` compare, and warn without one of them. Copies do not keep the creation time, and Windows copies do not keep the access time either, so later runs compare against the times of the copy.
-- Selecting `/CCD` or `/CLA` without `/CLW` means the last write time is no longer compared, so an updated file can be left stale.
+- Copies keep the source's timestamps only with `/CT`: last write and last access, plus creation on Windows. Linux and macOS cannot set a creation time.
+- `/CCD`, `/CLA` and `/CLW` only change what `/TSS`, `/TSD` or `/TSU` compare, and warn without one of them. To compare against the source's times on a later run, copy with `/CT`.
+- With `/TSD` or `/TSU`, the last write time counts even when only `/CCD` or `/CLA` is selected, so a changed file is not left stale, and `/TSU` then never replaces a destination written later.
 - `/CLA` compares the access times found before the job reads each file. Copying and `/V` read files, which can change those times, so a later run may copy them again.
 - Log field options (`/US` `/UD` `/UC` `/UPF` `/UPC` `/UPS` `/UFC` `/UCS` `/USC` `/USS` `/USD` `/UPR` `/UET` `/UE`) need a log file (`/QP`) and warn without one. With none, every file is logged. With any, the log holds only what is selected: copied (`/UC`), purged (`/UPF`) and failed (`/UE`) files, and the chosen counts in the summary; skipped files are left out. `/US` and `/UD` on their own keep every record and only choose which paths it shows. Failures are reported on the console and in the exit code either way.
 

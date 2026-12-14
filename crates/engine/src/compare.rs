@@ -26,7 +26,7 @@ use tracing::warn;
 
 use videscopy_domain::policy::{ComparePolicy, SizePredicate, TimestampPredicate};
 use videscopy_fs_adapter::file_attributes;
-use videscopy_fs_adapter::walk::WalkEntry;
+use videscopy_fs_adapter::walk::{WalkEntry, unix_secs};
 
 /// Decide whether `src_entry` should be copied to `dst_path`.
 ///
@@ -151,36 +151,43 @@ fn timestamps_match(
             times.push((recorded(src.accessed())?, recorded(dst.accessed())?));
         }
     }
+    let written = (src.modified_secs, unix_secs(dst.modified()?));
     // Also the fallback for a policy that selects nothing.
-    if fields.last_write || times.is_empty() {
-        times.push((src.modified_secs, seconds(dst.modified()?)));
+    let write_selected = fields.last_write || times.is_empty();
+    if write_selected {
+        times.push(written);
     }
 
     let tolerance = i64::from(compare.timestamp_tolerance_secs);
     let same = |&(src, dst): &(i64, i64)| src.saturating_sub(dst).saturating_abs() <= tolerance;
+    let newer = |t: &(i64, i64)| !same(t) && t.0 > t.1;
+    // Creation and access times can match while the content has changed, so
+    // "different" and "newer" look at the last write even when it is not
+    // selected, and a destination written later is never taken for older.
     Ok(match predicate {
         // CHM: "Copy if it is same."
         TimestampPredicate::SkipIfSame => times.iter().all(same),
         // CHM: "Copy if it is different."
-        TimestampPredicate::SkipIfDifferent => !times.iter().all(same),
+        TimestampPredicate::SkipIfDifferent => !(times.iter().all(same) && same(&written)),
         // CHM: "Copy if it is earlier than source." (i.e., src is newer)
-        TimestampPredicate::SourceNewer => times.iter().any(|t| !same(t) && t.0 > t.1),
+        TimestampPredicate::SourceNewer if write_selected => times.iter().any(newer),
+        TimestampPredicate::SourceNewer => {
+            let written_later = !same(&written) && written.1 > written.0;
+            !written_later && (times.iter().any(newer) || newer(&written))
+        }
     })
 }
 
-/// A creation or last-access time. A file system that keeps none reports one at
-/// or before the Unix epoch (Windows gives 1601), which must not compare equal.
+/// 1601-01-01, what Windows reports for a time it does not have.
+const NO_WINDOWS_TIME: i64 = -11_644_473_600;
+
+/// A creation or last-access time. A file system that keeps none reports the
+/// Unix epoch or 1601, which must not compare equal.
 fn recorded(time: io::Result<SystemTime>) -> io::Result<i64> {
-    match seconds(time?) {
-        0 => Err(io::Error::new(io::ErrorKind::Unsupported, "no time recorded")),
+    match unix_secs(time?) {
+        secs if secs == 0 || secs <= NO_WINDOWS_TIME => Err(io::Error::new(io::ErrorKind::Unsupported, "no time recorded")),
         secs => Ok(secs),
     }
-}
-
-/// Seconds since the Unix epoch, as the walk records them.
-fn seconds(time: SystemTime) -> i64 {
-    time.duration_since(SystemTime::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
 }
 
 fn dst_file_attributes(path: &Path) -> u32 {
@@ -453,7 +460,7 @@ mod tolerance_tests {
     #[test]
     fn times_within_tolerance_are_the_same() {
         let file = tempfile::NamedTempFile::new().unwrap();
-        let now = seconds(file.as_file().metadata().unwrap().modified().unwrap());
+        let now = unix_secs(file.as_file().metadata().unwrap().modified().unwrap());
         let entry = |modified_secs| WalkEntry {
             path: "src".into(),
             is_dir: false,
@@ -545,6 +552,30 @@ mod time_field_tests {
         assert!(copies((T + 100, T), (T, T + 100), &newer));
         assert!(copies((T, T + 100), (T + 100, T), &newer));
         assert!(!copies((T, T), (T + 100, T + 100), &newer));
+    }
+
+    #[test]
+    fn without_last_write_selected_a_changed_file_is_still_copied() {
+        use TimestampPredicate::SkipIfDifferent as Differs;
+        for fields in [&["access"], &["creation"]] {
+            // Written later than the copy, selected time apart from that equal.
+            assert!(copies((T, T + 100), (T, T), &policy(Differs, fields)), "{fields:?}");
+        }
+        let newer = policy(TimestampPredicate::SourceNewer, &["access"]);
+        assert!(copies((T, T + 100), (T, T), &newer));
+    }
+
+    #[test]
+    fn without_last_write_selected_a_newer_destination_is_kept() {
+        let newer = policy(TimestampPredicate::SourceNewer, &["access"]);
+        assert!(!copies((T + 100, T), (T, T + 100), &newer));
+    }
+
+    #[test]
+    fn times_before_1970_are_told_apart() {
+        let differs = policy(TimestampPredicate::SkipIfDifferent, &["write"]);
+        assert!(copies((T, -200), (T, -500), &differs));
+        assert!(!copies((T, -200), (T, -200), &differs));
     }
 
     #[test]

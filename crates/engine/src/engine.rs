@@ -652,6 +652,10 @@ impl CopyEngine {
             }
         }
 
+        if let Some(log) = &log {
+            log.copying_finished();
+        }
+
         // ── Cancellation cleanup (ENH-07) ─────────────────────────────────────
         if self.control.is_cancelled() && delete_on_cancel {
                 // Only what this job added: removing a file that replaced an older
@@ -966,7 +970,10 @@ fn copy_with_retry(
                     "transient error; retrying"
                 );
                 if !control.sleep(Duration::from_secs(retry_interval_secs as u64)) {
-                    return Attempt::Interrupted;
+                    error!(worker_id, src = %item.src.display(), error = %e,
+                           "copy failed; cancelled before the retry");
+                    progress.files_failed.fetch_add(1, Ordering::Relaxed);
+                    return Attempt::Failed;
                 }
             }
             Err(e) => {
@@ -1082,6 +1089,59 @@ mod tests {
         assert!(!is_absent(&file.join("child")));
         #[cfg(windows)]
         assert!(!is_absent(&tmp.path().join("a?b")));
+    }
+
+    /// Fails with a transient error and cancels, as if during the retry wait.
+    struct FailsThenCancels(std::sync::Arc<super::JobControl>);
+
+    impl super::FilesystemAdapter for FailsThenCancels {
+        fn copy_file(
+            &self,
+            src: &std::path::Path,
+            _: &std::path::Path,
+            _: &super::CopyOptions,
+        ) -> Result<u64, super::FsError> {
+            self.0.cancel();
+            let busy = std::io::Error::from(std::io::ErrorKind::Interrupted);
+            Err(super::FsError::io(src.display(), busy))
+        }
+        fn delete_file(&self, _: &std::path::Path) -> Result<(), super::FsError> {
+            unreachable!()
+        }
+        fn create_dir_all(&self, _: &std::path::Path) -> Result<(), super::FsError> {
+            unreachable!()
+        }
+        fn walk(
+            &self,
+            _: &std::path::Path,
+            _: crossbeam_channel::Sender<videscopy_fs_adapter::WalkEntry>,
+            _: &dyn Fn(&videscopy_fs_adapter::WalkEntry) -> bool,
+        ) -> Result<Vec<std::path::PathBuf>, super::FsError> {
+            unreachable!()
+        }
+    }
+
+    #[test]
+    fn a_copy_that_failed_before_the_cancel_counts_as_failed() {
+        let control = std::sync::Arc::new(super::JobControl::default());
+        let progress = super::JobProgress::default();
+        let item = super::WorkItem::new("src".into(), "dst".into(), 1, 0, 0);
+
+        let attempt = super::copy_with_retry(
+            0,
+            &item,
+            &FailsThenCancels(control.clone()),
+            &super::CopyOptions::default(),
+            &progress,
+            false,
+            3,
+            60,
+            &control,
+            &[],
+        );
+
+        assert_eq!(attempt, super::Attempt::Failed);
+        assert_eq!(progress.files_failed.load(std::sync::atomic::Ordering::Relaxed), 1);
     }
 
     // ── Phase 8 (#8.13) — Pre-command token substitution ──────────────────────

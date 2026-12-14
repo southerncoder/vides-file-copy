@@ -102,6 +102,9 @@ pub fn copy_atomic(src: &Path, dst: &Path, options: &CopyOptions) -> Result<u64,
 
     let mut temp = Temp { path: temp_path(dir), keep: false };
     let before = stamp(src);
+    // Reading the file can move its last-access time.
+    #[cfg(not(windows))]
+    let source = fs::metadata(src).map_err(|e| FsError::io(src.display(), e))?;
     #[cfg(windows)]
     let bytes = crate::windows_copy::write_temp(src, dst, &temp.path, options)?;
     #[cfg(not(windows))]
@@ -113,7 +116,7 @@ pub fn copy_atomic(src: &Path, dst: &Path, options: &CopyOptions) -> Result<u64,
     // The native Windows copy already carries the source's times.
     #[cfg(not(windows))]
     if options.copy_timestamps {
-        copy_timestamps(src, &temp.path).map_err(|e| FsError::io(dst.display(), e))?;
+        copy_timestamps(&source, &temp.path).map_err(|e| FsError::io(dst.display(), e))?;
     }
     #[cfg(not(windows))]
     if let Some(seconds) = options.set_date {
@@ -175,14 +178,20 @@ fn copy_unix_metadata(src: &Path, temp: &Path) -> io::Result<()> {
             }
         }
     }
-    match fs::set_permissions(temp, fs::metadata(src)?.permissions()) {
-        // FAT, exFAT and some network mounts keep no permissions.
+    let result = fs::set_permissions(temp, fs::metadata(src)?.permissions());
+    allow_no_permissions(src, result)
+}
+
+/// FAT, exFAT and some network mounts keep no permissions: warn, do not fail.
+#[cfg(unix)]
+pub(crate) fn allow_no_permissions(path: &Path, result: io::Result<()>) -> io::Result<()> {
+    match result {
         Err(e)
             if e.raw_os_error().is_some_and(|code| {
                 [libc::EPERM, libc::ENOTSUP, libc::EOPNOTSUPP].contains(&code)
             }) =>
         {
-            warn!(path = %src.display(), error = %e, "permissions not copied");
+            warn!(path = %path.display(), error = %e, "permissions not changed");
             Ok(())
         }
         result => result,

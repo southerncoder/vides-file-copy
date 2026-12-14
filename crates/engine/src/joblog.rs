@@ -3,8 +3,8 @@
 //! record.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::time::Instant;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use tracing::warn;
@@ -19,6 +19,8 @@ pub(crate) struct JobLog {
     /// Something other than a path was selected, so only that is logged.
     narrowed: bool,
     opened: Instant,
+    /// How long it took to copy, for the speed: verify and purge come after.
+    copied_in: OnceLock<Duration>,
 }
 
 /// The counts a summary can report.
@@ -49,7 +51,7 @@ impl JobLog {
         let fields = logging.fields.clone();
         let paths_cleared = LogFields { source_path: false, dest_path: false, ..fields.clone() };
         let narrowed = paths_cleared != LogFields::default();
-        Ok(Some(Self { path, sink: Mutex::new(sink), fields, narrowed, opened: Instant::now() }))
+        Ok(Some(Self { path, sink: Mutex::new(sink), fields, narrowed, opened: Instant::now(), copied_in: OnceLock::new() }))
     }
 
     pub(crate) fn file(&self, event: &'static str, source: &Path, destination: Option<&Path>, bytes: u64) {
@@ -90,6 +92,10 @@ impl JobLog {
         }
     }
 
+    pub(crate) fn copying_finished(&self) {
+        let _ = self.copied_in.set(self.opened.elapsed());
+    }
+
     pub(crate) fn summary(&self, totals: &Totals) {
         let record = LogRecord::new("INFO", "summary");
         let fields = &self.fields;
@@ -102,7 +108,7 @@ impl JobLog {
         };
 
         let elapsed = self.opened.elapsed();
-        let per_second = (totals.bytes as f64 / elapsed.as_secs_f64().max(0.001)) as u64;
+        let per_second = (totals.bytes as f64 / self.copied_in.get().copied().unwrap_or(elapsed).as_secs_f64().max(0.001)) as u64;
         let detail = [
             (fields.source_file_count, "source_files", totals.source_files),
             (fields.source_size, "source_bytes", totals.source_bytes),
@@ -137,5 +143,39 @@ impl JobLog {
         if let Err(e) = sink.write(&record).and_then(|()| sink.flush()) {
             warn!(path = %self.path.display(), error = %e, "log write failed");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use videscopy_domain::config::JobConfigBuilder;
+
+    #[test]
+    fn copy_speed_leaves_out_what_follows_the_copying() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("job.log");
+        let mut config = JobConfigBuilder::new().source("s").destination("d").build().unwrap();
+        config.logging.log_file = Some(path.to_string_lossy().into_owned());
+        config.logging.fields.avg_performance = true;
+        let log = JobLog::open(&config).unwrap().unwrap();
+
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        log.copying_finished();
+        // Verify and purge happen here.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        log.summary(&Totals { bytes: 1_000_000, ..Default::default() });
+
+        let text = std::fs::read_to_string(path).unwrap();
+        let speed: u64 = text
+            .split("bytes_per_sec=")
+            .nth(1)
+            .unwrap()
+            .split(|c: char| !c.is_ascii_digit())
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!(speed > 2_000_000, "{speed}");
     }
 }
