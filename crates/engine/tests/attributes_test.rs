@@ -136,7 +136,7 @@ fn a_hidden_source_root_is_still_copied() {
 }
 
 /// Excluding hidden items: the source holds them, so purge keeps their copies.
-/// As on Windows, a hidden file only the destination has is still an orphan.
+/// Items only the destination has are kept too when an exclude matches them.
 #[test]
 fn purge_keeps_the_copies_of_excluded_items() {
     let (_tmp, src, dst) = folders();
@@ -152,6 +152,7 @@ fn purge_keeps_the_copies_of_excluded_items() {
     }
     write(dst.join("orphan.txt"), "o");
     write(dst.join(".dot-orphan"), "o");
+    write(dst.join(".mine/note"), "o");
     let mut attributes = hidden();
     attributes.readonly = true;
     let filter = FilterPolicy {
@@ -167,7 +168,8 @@ fn purge_keeps_the_copies_of_excluded_items() {
         assert_eq!(read(dst.join(name)), "old", "{name}");
     }
     assert!(!dst.join("orphan.txt").exists());
-    assert!(!dst.join(".dot-orphan").exists());
+    assert_eq!(read(dst.join(".dot-orphan")), "o");
+    assert_eq!(read(dst.join(".mine/note")), "o");
     assert_eq!(read(dst.join("a.txt")), "a");
 }
 

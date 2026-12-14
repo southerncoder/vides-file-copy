@@ -7,9 +7,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use tracing::{error, info, warn};
 use videscopy_domain::config::JobConfig;
+use videscopy_domain::policy::AttributeFilter;
+use videscopy_fs_adapter::file_attributes;
 use videscopy_fs_adapter::walk::{QUARANTINE_DIR, is_reserved_name};
 
-use crate::filter::glob_match;
+use crate::filter::{attrs_match_any, glob_match};
 use crate::paths::path_key;
 
 /// Below this many candidates the percentage limit does not apply.
@@ -51,10 +53,17 @@ fn candidates(
             if file_type.is_symlink() {
                 continue;
             }
+            // An item an attribute exclude matches is not ours to remove.
+            let excluded = |attrs: &AttributeFilter| {
+                entry
+                    .metadata()
+                    .is_ok_and(|meta| attrs_match_any(attrs, file_attributes(&path, &meta)))
+            };
             if file_type.is_dir() {
                 if name != QUARANTINE_DIR
                     && !protected.contains(&path_key(&path))
                     && !filter.exclude_dirs.iter().any(|pat| glob_match(pat, &name))
+                    && !excluded(&filter.exclude_dir_attrs)
                 {
                     stack.push(path);
                 }
@@ -62,6 +71,7 @@ fn candidates(
                 kept += 1;
             } else if !(is_reserved_name(&name) && !name.starts_with(".vcpart-"))
                 && !filter.exclude_files.iter().any(|pat| glob_match(pat, &name))
+                && !excluded(&filter.exclude_file_attrs)
             {
                 found.push(path);
             }

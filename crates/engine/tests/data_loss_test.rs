@@ -6,7 +6,7 @@ use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
 
 use videscopy_domain::policy::{
-    CollisionPolicy, ComparePolicy, CopyMode, FilterPolicy, SizePredicate, TimestampPredicate,
+    AttributeFilter, CollisionPolicy, ComparePolicy, CopyMode, FilterPolicy, SizePredicate, TimestampPredicate,
 };
 use videscopy_engine::CopyOutcome;
 
@@ -82,6 +82,34 @@ fn purge_keeps_destination_files_hidden_by_filters() {
     assert!(dst.join("node_modules/pkg.js").exists(), "excluded dir was purged");
     assert!(dst.join("node_modules/local_only.js").exists(), "excluded dir was purged");
     assert!(!dst.join("orphan.txt").exists(), "real orphan must still be purged");
+}
+
+/// A file or folder only the destination has, matching an attribute exclude.
+#[test]
+fn purge_keeps_destination_only_items_that_match_an_attribute_exclude() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, dst) = (tmp.path().join("src"), tmp.path().join("dst"));
+    write(src.join("a.txt"), "a");
+    write(dst.join("locked.txt"), "keep");
+    write(dst.join("orphan.txt"), "orphan");
+    let readonly = |yes: bool| {
+        let mut perms = fs::metadata(dst.join("locked.txt")).unwrap().permissions();
+        perms.set_readonly(yes);
+        fs::set_permissions(dst.join("locked.txt"), perms).unwrap();
+    };
+    readonly(true);
+
+    let filter = FilterPolicy {
+        exclude_file_attrs: AttributeFilter { readonly: true, ..Default::default() },
+        ..Default::default()
+    };
+    let cfg = job(&[&src], &dst, purge()).filter(filter).build().unwrap();
+    engine(cfg).run().unwrap();
+
+    assert!(dst.join("locked.txt").exists(), "excluded file was purged");
+    assert!(!dst.join("orphan.txt").exists(), "real orphan must still be purged");
+    #[cfg(windows)]
+    readonly(false);
 }
 
 #[cfg(windows)]

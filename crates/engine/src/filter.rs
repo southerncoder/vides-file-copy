@@ -181,7 +181,7 @@ fn attrs_filter_active(filter: &AttributeFilter) -> bool {
 
 /// Returns `true` if the file's attribute bitmask matches ANY of the enabled
 /// bits in `filter` (OR semantics — confirmed by EXP-02).
-fn attrs_match_any(filter: &AttributeFilter, attrs: u32) -> bool {
+pub(crate) fn attrs_match_any(filter: &AttributeFilter, attrs: u32) -> bool {
     (filter.readonly && attrs & ATTR_READONLY != 0)
         || (filter.hidden && attrs & ATTR_HIDDEN != 0)
         || (filter.system && attrs & ATTR_SYSTEM != 0)

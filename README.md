@@ -102,7 +102,7 @@ Run `videscopy copy --help` for every option. The exit code is non-zero when a j
 
 ### Option notes
 
-- Attribute excludes (`/EF*`, `/ED*`) do not protect files that exist only in the destination: `/P` still removes them. To keep them, exclude by name, for example `/FED ".*"` for dot folders or `/FEF ".*"` for dot files. Keep the quotes, or a Unix shell expands the pattern.
+- `/P` leaves alone anything in the destination that an attribute exclude (`/EF*`, `/ED*`) matches, including files the source does not have.
 - `/SC` sets how many found files may wait to be copied.
 - `/SZ` copies one file at a time, whatever `/TD` says.
 - `/PP` sets the process priority (`idle`, `below-normal`, `normal`, `above-normal`, `high`, `realtime`, or `0` to `5`). Raising it usually needs privileges. A refused priority gives a warning and the job runs anyway; on Windows, `realtime` without administrator rights runs at `high`.
